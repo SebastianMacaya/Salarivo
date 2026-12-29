@@ -544,6 +544,7 @@ const evolutionRanges = [
 ] as const;
 const importErrorLabels: Record<string, string> = {
   DOCUMENT_DUPLICATE: 'Ya estaba cargado; no se volvió a guardar.',
+  DOCUMENT_LOW_CONFIDENCE: 'Falta confirmar si el documento es un recibo de sueldo.',
   DOCUMENT_UNSUPPORTED: 'No parece un recibo salarial soportado.',
   DOCUMENT_CORRUPTED: 'El PDF está dañado o no tiene una estructura válida.',
   DOCUMENT_INVALID_TYPE: 'El contenido real no es un PDF admitido.',
@@ -1163,7 +1164,7 @@ function AccessScreen({ initialError, initialMode, onAuthenticated, onGoogleRegi
 }
 
 type Section = NonNullable<OwnerLocation['section']>;
-type AppNavigationOptions = { currencyCode?: string | null; documentId?: string; employmentContext?: string | null; employmentId?: string | null; tab?: HistoryTab; period?: string | null; perspective?: EconomicPerspective | null; range?: (typeof evolutionRanges)[number][0]; status?: OwnerLocation['status'] };
+type AppNavigationOptions = { currencyCode?: string | null; documentId?: string; documentScope?: OwnerLocation['documentScope']; employmentContext?: string | null; employmentId?: string | null; tab?: HistoryTab; period?: string | null; perspective?: EconomicPerspective | null; range?: (typeof evolutionRanges)[number][0]; status?: OwnerLocation['status'] };
 type NavigateApp = (section: Section, options?: AppNavigationOptions) => void;
 const sections: Array<{ id: Section; label: string; icon: string }> = [
   { id: 'summary', label: 'Resumen', icon: '⌂' },
@@ -1274,6 +1275,7 @@ function PrivateApp({ user, authNotice, onAuthNoticeDismiss, onUserChanged, onLo
       perspective: nextSection === 'history' ? options.perspective ?? null : null,
       range: nextSection === 'history' ? options.range ?? null : null,
       year: null,
+      documentScope: nextSection === 'history' && options.tab === 'documents' ? options.documentScope ?? null : null,
       documentType: null,
       settlementType: null,
       status: nextSection === 'history' ? options.status ?? null : null,
@@ -1333,7 +1335,7 @@ function PrivateApp({ user, authNotice, onAuthNoticeDismiss, onUserChanged, onLo
           <Finance key={user.id} ownerId={user.id} api={api} runSensitive={sensitiveActions.runSensitive} onUploadReceipt={() => navigate('import')} onBusyChange={setImportBusy} />
         </Suspense>}
         {section === 'jobs' && <Employments key={refreshKey} primaryCountryCode={user.primaryCountryCode} selectedLocation={ownerLocation} onNavigate={navigate} runSensitive={sensitiveActions.runSensitive} />}
-        {section === 'import' && <Importer onBusyChange={setImportBusy} onDone={() => setRefreshKey((n) => n + 1)} />}
+        {section === 'import' && <Importer onNavigate={navigate} onBusyChange={setImportBusy} onDone={() => setRefreshKey((n) => n + 1)} />}
         {section === 'history' && <History key={refreshKey} initialLocation={ownerLocation} onLocationChange={updateHistoryLocation} onNavigate={navigate} runSensitive={sensitiveActions.runSensitive} />}
         {section === 'termination' && <TerminationSimulator key={ownerLocation.employmentId ?? 'default'} api={api} selectedEmploymentId={ownerLocation.employmentId} onEmploymentChange={(employmentId) => navigate('termination', { employmentId })} onManageEmployment={() => navigate('jobs')} />}
         {section === 'settings' && <Settings user={user} onUserChanged={onUserChanged} runSensitive={sensitiveActions.runSensitive} onDeletionRequested={onDeletionRequested} />}
@@ -1927,14 +1929,14 @@ function Summary({ user, onNavigate }: { user: User; onNavigate: NavigateApp }) 
         {historyLoading && !history && <div className="panel chart-panel" aria-hidden="true"><div className="panel-heading"><div><p className="eyebrow">Evolución</p><h2>Sueldo habitual reciente</h2></div><span className="loading-skeleton loading-action">&nbsp;</span></div><div className="salary-evolution"><div className="legend"><span className="loading-skeleton loading-range">&nbsp;</span></div><div className="bar-chart loading-skeleton" /><div className="evolution-details loading-skeleton loading-action">&nbsp;</div></div></div>}
         {history && context && scope && <section className="panel chart-panel"><div className="panel-heading"><div><p className="eyebrow">Evolución</p><h2>Sueldo habitual reciente</h2></div><button className="text-button" onClick={() => onNavigate('history', { tab: 'summary', currencyCode: context.currencyCode, employmentContext: context.employmentContext, employmentId: context.employmentId })}>Analizar historial</button></div><SalaryEvolution scope={scope} limit={12} onSelectPeriod={(period) => onNavigate('history', { tab: 'evolution', currencyCode: context.currencyCode, employmentContext: context.employmentContext, employmentId: context.employmentId, period })} /></section>}
         <section className="panel recent-panel" aria-busy={documentsLoading}>
-          <div className="panel-heading"><h2>Documentos recientes</h2><button className="text-button" onClick={() => onNavigate('history', { tab: 'documents', currencyCode: context?.currencyCode, employmentContext: context?.employmentContext, employmentId: context?.employmentId })}>Ver todos</button></div>
+          <div className="panel-heading"><h2>Documentos recientes</h2><button className="text-button" onClick={() => onNavigate('history', { tab: 'documents', documentScope: 'account' })}>Ver todos</button></div>
           {!documentsLoading && !documentError && <p className="coverage-note">{documentTotal} documento{documentTotal === 1 ? '' : 's'} · {pendingReview} acción{pendingReview === 1 ? '' : 'es'} pendiente{pendingReview === 1 ? '' : 's'}</p>}
-          {pendingReview > 0 && <div className="review-summary"><span>Una nueva lectura es una propuesta de cambio. Abrí un recibo para comparar y confirmar juntos los que tengan la misma corrección.</span><button type="button" className="text-button" onClick={() => onNavigate('history', { tab: 'documents', status: 'REVIEW', employmentId: documents.find((item) => item.needsReview || item.decisionRequired)?.employmentId })}>Revisar pendientes</button></div>}
+          {pendingReview > 0 && <div className="review-summary"><span>Abrí los documentos pendientes para revisar el tipo, los datos extraídos o los cambios propuestos.</span><button type="button" className="text-button" onClick={() => onNavigate('history', { tab: 'documents', status: 'REVIEW', documentScope: 'account' })}>Revisar pendientes</button></div>}
           {documentError && <p className="message error" role="alert">{documentError} <button type="button" className="text-button" disabled={documentsLoading} onClick={() => void loadDocuments()}>{documentsLoading ? 'Reintentando…' : 'Reintentar'}</button></p>}
           {documentsLoading && !documents.length ? <div className="compact-loading" role="status"><div className="loader" aria-hidden="true" /><span>Cargando documentos…</span></div> : documents.length ? <>
             <ul className="recent-list">{documents.map((document) => {
               const name = documentName(document, privacyEnabled);
-              return <li key={document.id}><button type="button" className="document-row recent-document" onClick={() => onNavigate('history', { tab: 'documents', documentId: document.id, employmentId: document.employmentId })}><span className="file-icon">PDF</span><span className="document-copy"><strong title={name}>{name}</strong>{!privacyEnabled && name !== document.originalFilename && <small className="document-original" title={document.originalFilename}>Archivo original: {document.originalFilename}</small>}<small>{document.payrollPeriod ? `${document.employerName || 'Sin empresa asociada'} · Período: ${periodLabel(document.payrollPeriod)}` : document.documentType === 'UNSUPPORTED' || document.processingStatus === 'REJECTED_UNSUPPORTED' ? 'Documento no soportado' : 'Tipo pendiente de clasificación'}</small><small>Subido {timestampLabel(document.createdAt)}</small><small className="document-improvement">{document.decisionRequired ? 'Comparar cambios y confirmar' : 'Abrir recibo y datos'}</small></span><DocumentStatusBadges document={document} /><span aria-hidden="true">›</span></button></li>;
+              return <li key={document.id}><button type="button" className="document-row recent-document" onClick={() => onNavigate('history', { tab: 'documents', documentId: document.id, documentScope: 'account', employmentId: document.employmentId })}><span className="file-icon">PDF</span><span className="document-copy"><strong title={name}>{name}</strong>{!privacyEnabled && name !== document.originalFilename && <small className="document-original" title={document.originalFilename}>Archivo original: {document.originalFilename}</small>}<small>{document.payrollPeriod ? `${privacyEnabled ? 'Documento privado' : document.employerName || 'Sin empresa asociada'} · Período: ${periodLabel(document.payrollPeriod)}` : document.documentType === 'UNSUPPORTED' || document.processingStatus === 'REJECTED_UNSUPPORTED' ? 'Documento no soportado' : 'Tipo pendiente de clasificación'}</small><small>Subido {timestampLabel(document.createdAt)}</small><small className="document-improvement">{document.decisionRequired ? 'Comparar cambios y confirmar' : 'Abrir recibo y datos'}</small></span><DocumentStatusBadges document={document} /><span aria-hidden="true">›</span></button></li>;
             })}</ul>
             <p className="recent-count">Mostrando últimos {documents.length} de {documentTotal}</p>
           </> : !documentError && <EmptyState title="Sin documentos" body="Todavía no importaste ningún documento." action={<button className="button secondary" onClick={() => onNavigate('import')}>Importar</button>} />}
@@ -2220,7 +2222,7 @@ function Employments({ selectedLocation, onNavigate, runSensitive, primaryCountr
   );
 }
 
-function Importer({ onBusyChange, onDone }: { onBusyChange: (busy: boolean) => void; onDone: () => void }) {
+function Importer({ onBusyChange, onDone, onNavigate }: { onNavigate: NavigateApp; onBusyChange: (busy: boolean) => void; onDone: () => void }) {
   const { enabled: privacyEnabled } = usePrivacyMode();
   const [files, setFiles] = useState<File[]>([]);
   const [progress, setProgress] = useState<ImportProgress[]>([]);
@@ -2355,6 +2357,12 @@ function Importer({ onBusyChange, onDone }: { onBusyChange: (busy: boolean) => v
       <label className={`drop-zone${hasActiveBatch || busy ? ' disabled' : ''}`} aria-disabled={hasActiveBatch || busy} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); choose(event.dataTransfer.files); }}><input type="file" accept="application/pdf,.pdf" multiple disabled={hasActiveBatch || busy} onChange={(event) => choose(event.target.files)} /><span className="upload-mark">↑</span><strong>{hasActiveBatch ? 'Hay un lote en curso' : 'Elegí tus recibos PDF'}</strong><span>{hasActiveBatch ? 'Cuando termine vas a poder iniciar otro' : 'Tocá para seleccionar uno o varios archivos'}</span><small>También podés arrastrarlos desde tu computadora. Sólo se admiten recibos PDF.</small></label>
       {error && <p className="message error" role="alert">{error}</p>}
       {(batch || progress.length > 0) && <section className="panel upload-list" aria-live="polite"><div className="panel-heading"><div><p className="eyebrow">Lote</p><h2>{batch?.progress.total ?? progress.length} archivo{(batch?.progress.total ?? progress.length) === 1 ? '' : 's'}</h2></div>{batch && <span className="batch-id">Lote {batch.id.slice(0, 8)}</span>}</div>{batch && <div className="upload-summary"><progress max={Math.max(1, batch.progress.total)} value={batch.progress.resolved} aria-label="Progreso del lote" /><strong>{batch.progress.resolved} de {batch.progress.total} resueltos · {batch.progress.percentage}%</strong><small>{batch.totals.PROCESSING ?? 0} procesando · {(batch.totals.UPLOADED ?? 0) + (batch.totals.PENDING_UPLOAD ?? 0)} pendientes · {batch.totals.NEEDS_REVIEW ?? 0} para revisar · {(batch.totals.REJECTED ?? 0) + (batch.totals.FAILED ?? 0)} no procesados{batch.totals.DUPLICATE ? ` · ${batch.totals.DUPLICATE} duplicado${batch.totals.DUPLICATE === 1 ? '' : 's'} descartado${batch.totals.DUPLICATE === 1 ? '' : 's'}` : ''}</small></div>}<ul>{progress.map((item, index) => { const name = privacyEnabled ? `Archivo PDF ${index + 1}` : item.name; return <li key={item.key}><span className="file-icon">PDF</span><span className="upload-name"><strong>{name}</strong><small>{item.message ?? (item.status === 'PENDIENTE' ? 'Listo para subir' : 'Enviando…')} · {item.uploadPercentage}% cargado</small><progress max="100" value={item.uploadPercentage} aria-label={`Carga de ${name}`} /></span><span className={`upload-state ${item.status.toLowerCase()}`}>{item.status.replace('_', ' ')}</span></li>; })}</ul><div className="upload-footer"><p>{hasActiveBatch && !busy && progress.some((item) => item.status === 'PENDIENTE') ? 'La carga se interrumpió. Cancelá los pendientes y volvé a seleccionarlos.' : 'Los errores de un archivo no detienen el resto del lote.'}</p>{hasActiveBatch ? (batch.totals.PENDING_UPLOAD ?? 0) > 0 && <button className="button secondary" disabled={busy} onClick={cancelPending}>Cancelar pendientes</button> : <button className="button primary" disabled={busy || !files.length} onClick={start}>{busy ? 'Subiendo…' : 'Iniciar importación'}</button>}</div></section>}
+      <div className="inline-actions">
+        {!!batch?.totals.DUPLICATE && <p className="coverage-note" role="status">Ya tenías una copia de los archivos duplicados. Podés buscar el original por nombre o período, incluso si todavía no tiene empleo asociado.</p>}
+        <button type="button" className="button secondary" disabled={busy} onClick={() => onNavigate('history', { tab: 'documents', documentScope: 'account' })}>
+          Ver documentos de toda mi cuenta
+        </button>
+      </div>
       <aside className="privacy-note"><span aria-hidden="true">◇</span><div><strong>Privado por diseño</strong><p>Los PDFs se guardan con claves opacas. Antes de extraer datos pasan por validación de formato y malware.</p></div></aside>
     </div>
   );
@@ -2438,6 +2446,7 @@ function History({ initialLocation, onLocationChange, onNavigate, runSensitive }
   const [reprocessingBusy, setReprocessingBusy] = useState(false);
   const [reprocessingError, setReprocessingError] = useState('');
   const [tab, setTab] = useState<HistoryTab>(initialLocation.tab ?? 'summary');
+  const documentScope = tab === 'documents' ? initialLocation.documentScope : undefined;
   useEffect(() => {
     const active = document.getElementById(`history-tab-${tab}`);
     const list = active?.parentElement;
@@ -2588,7 +2597,10 @@ function History({ initialLocation, onLocationChange, onNavigate, runSensitive }
     if (documentYear !== 'all') query.set('year', documentYear);
     if (documentPeriod) query.set('period', documentPeriod);
     if (documentSettlementType !== 'all' && documentKind !== 'UNSUPPORTED') query.set('settlementType', documentSettlementType);
-    if (context) {
+    if (documentScope) {
+      // The unfiltered route is still authenticated and scoped to this owner.
+      if (documentScope === 'unassociated') query.set('employmentId', 'unassociated');
+    } else if (context) {
       if (!appendSalaryContext(query, context)) throw new Error('No pudimos resolver el contexto laboral detectado.');
     } else if (initialEmploymentContext.current) {
       if (!initialCurrencyCode.current || /^detected:[0-9a-f]{24}$/i.test(initialEmploymentContext.current)) {
@@ -2600,7 +2612,7 @@ function History({ initialLocation, onLocationChange, onNavigate, runSensitive }
     if (documentStatusGroup !== 'ALL') query.set('statusGroup', documentStatusGroup);
     if (cursor) query.set('cursor', cursor);
     return api<DocumentPage>(`/documents?${query}`);
-  }, [context, documentEmploymentId, documentKind, documentPeriod, documentSearch, documentSettlementType, documentStatusGroup, documentYear]);
+  }, [context, documentEmploymentId, documentKind, documentPeriod, documentScope, documentSearch, documentSettlementType, documentStatusGroup, documentYear]);
   const reloadDocuments = useCallback(async (silent = false) => {
     if (loading) return;
     const generation = ++documentRequestGeneration.current;
@@ -2858,6 +2870,9 @@ function History({ initialLocation, onLocationChange, onNavigate, runSensitive }
       setDocumentYear(owner.year ?? 'all');
       setDocumentPeriod(owner.period ?? '');
       setDocumentKind(owner.documentType ?? 'ALL');
+      if (owner.documentScope !== documentScope) {
+        setCheckedDocumentIds([]); setEmploymentChoice('');
+      }
       setDocumentSettlementType(owner.settlementType && settlementTypeOptions.includes(owner.settlementType as (typeof settlementTypeOptions)[number]) ? owner.settlementType : 'all');
       setDocumentStatusGroup(owner.status ?? 'ALL');
       if (history) {
@@ -2895,7 +2910,7 @@ function History({ initialLocation, onLocationChange, onNavigate, runSensitive }
     };
     window.addEventListener('popstate', syncFromHistory);
     return () => window.removeEventListener('popstate', syncFromHistory);
-  }, [canonicalizeSalaryContext, documents, history, invalidatePreview, invalidateScopeData, reviewBusy, reviewDirty, selectedId, selectedScopeKey]);
+  }, [canonicalizeSalaryContext, documentScope, documents, history, invalidatePreview, invalidateScopeData, reviewBusy, reviewDirty, selectedId, selectedScopeKey]);
 
   function openDocument(document: DocumentItem, trigger: HTMLButtonElement) {
     if (selectedId === document.id) {
@@ -3124,7 +3139,7 @@ function History({ initialLocation, onLocationChange, onNavigate, runSensitive }
     const preferredEmploymentId = employmentChoice === 'none' ? undefined : employmentChoice;
     const preferredEmployment = employments.find((employment) => employment.id === preferredEmploymentId);
     const preferredLocation = preferredEmploymentId ? {
-      currencyCode: context?.currencyCode ?? preferredEmployment?.currencyCode,
+      currencyCode: preferredEmployment?.currencyCode ?? context?.currencyCode,
       employmentContext: preferredEmploymentId,
       employmentId: preferredEmploymentId,
     } : undefined;
@@ -3223,7 +3238,7 @@ function History({ initialLocation, onLocationChange, onNavigate, runSensitive }
     if (next === 'documents') {
       const year = tab === 'annual' || tab === 'concepts' ? selectedYear : documentYear;
       const period = tab === 'evolution' || tab === 'purchasing-power' ? selectedPeriod : documentPeriod;
-      return { ...scopeLocation, tab: next, year, period: period || null, perspective: null, range: null, documentType: documentKind, settlementType: documentSettlementType === 'all' ? null : documentSettlementType, status: documentStatusGroup };
+      return { ...scopeLocation, tab: next, year, period: period || null, perspective: null, range: null, documentScope, documentType: documentKind, settlementType: documentSettlementType === 'all' ? null : documentSettlementType, status: documentStatusGroup };
     }
     if (next === 'annual' || next === 'concepts') {
       const year = tab === 'documents' ? documentYear : selectedYear;
@@ -3292,6 +3307,14 @@ function History({ initialLocation, onLocationChange, onNavigate, runSensitive }
     setDocumentKind(kind); setDocumentYear('all'); setDocumentPeriod('');
     setDocumentSettlementType('all'); setCheckedDocumentIds([]); setSelected(null);
     onLocationChange({ documentType: kind, year: null, period: null, settlementType: null }, true);
+  }
+
+  function selectDocumentScope(value: string) {
+    const next = value === 'account' || value === 'unassociated' ? value : null;
+    setCheckedDocumentIds([]); setEmploymentChoice('');
+    setDocuments([]); setDocumentCursor(null); setDocumentsLoading(true);
+    documentRequestGeneration.current += 1;
+    onLocationChange({ documentScope: next }, false);
   }
 
   function moveHistoryTab(event: KeyboardEvent<HTMLAnchorElement>, index: number) {
@@ -3383,7 +3406,7 @@ function History({ initialLocation, onLocationChange, onNavigate, runSensitive }
     const assignable = document.documentType === 'PAYROLL' && associationReadyStatuses.has(document.processingStatus);
     const name = documentName(document, privacyEnabled);
     const metadata = document.documentType === 'PAYROLL'
-      ? [document.employerName || 'Sin empresa asociada', document.payrollPeriod ? `Período: ${periodLabel(document.payrollPeriod)}` : 'Período sin detectar', document.settlementType ? settlementTypeLabel(document.settlementType) : null].filter(Boolean).join(' · ')
+      ? [privacyEnabled ? null : document.employerName, !document.employmentId ? 'Sin asociar' : null, document.payrollPeriod ? `Período: ${periodLabel(document.payrollPeriod)}` : 'Período sin detectar', document.settlementType ? settlementTypeLabel(document.settlementType) : null].filter(Boolean).join(' · ')
       : document.documentType === 'UNSUPPORTED' || document.processingStatus === 'REJECTED_UNSUPPORTED'
         ? 'Documento no soportado'
         : 'Tipo pendiente de clasificación';
@@ -3403,7 +3426,16 @@ function History({ initialLocation, onLocationChange, onNavigate, runSensitive }
       {error && <p className="message error" role="alert">{error} <button type="button" className="text-button" disabled={loading} onClick={() => void load()}>{loading ? 'Reintentando…' : 'Reintentar'}</button></p>}
       {loading && !history && <div className="empty-state" role="status"><div className="loader" aria-hidden="true" /><p>Cargando el historial salarial…</p></div>}
 
-      {history && context && scope && <>
+      {tab === 'documents' && <label className="import-employment">Alcance de documentos
+        <select aria-label="Alcance de documentos" value={documentScope ?? (context ? 'employment' : 'account')} disabled={loading || associating}
+          onChange={(event) => selectDocumentScope(event.target.value)}>
+          {context && <option value="employment">Empleo y moneda seleccionados</option>}
+          <option value="account">Toda mi cuenta</option>
+          <option value="unassociated">Sin asociar</option>
+        </select>
+        {(documentScope || !context) && <small>Incluye archivos sin período o sin liquidación. Para asociar un recibo, elegí «Recibos» y seleccioná el documento.</small>}
+      </label>}
+      {history && context && scope && !documentScope && <>
         <SalaryScopeControl history={history} employments={employments} selectedKey={selectedScopeKey} onChange={selectScope} id="history-salary-scope" />
         <SalaryContextNotice context={context} />
         {context.employmentId && <div className="inline-actions"><button type="button" className="button secondary" onClick={() => onNavigate('termination', { employmentId: context.employmentId })}>Indemnización estimada</button></div>}

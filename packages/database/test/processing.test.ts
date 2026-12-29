@@ -25,12 +25,12 @@ const completeSnapshot: ProcessingSnapshot = {
   issueCodes: [],
 };
 
-test("parser 10 preserves earning attribution and the parser 7 basic-layout fix catalog", () => {
+test("parser 11 recovers absent period and totals and preserves the parser 7 basic fix", () => {
   assert.deepEqual(processingPipelineVersions, {
-    classifier: "7",
+    classifier: "8",
     extractor: "7",
-    parser: "10",
-    normalizer: "6",
+    parser: "11",
+    normalizer: "7",
     resultSchema: "1",
   });
   assert.match(currentPipelineFingerprint, /^[0-9a-f]{64}$/);
@@ -38,7 +38,12 @@ test("parser 10 preserves earning attribution and the parser 7 basic-layout fix 
     issueCode: "LABEL_OR_LAYOUT_NOT_RECOGNIZED",
     affectedFieldPath: "settlement.basicAmount",
     introducedInParserVersion: "7",
-  }]);
+  }, ...["payrollPeriod", "grossAmount", "netAmount", "deductionsAmount"].map(field=>({
+    issueCode: "CRITICAL_FIELD_MISSING", affectedFieldPath: "settlement."+field, introducedInParserVersion: "11",
+  }))]);
+  const migration = readFileSync(new URL("../migrations/038_signed_payroll.sql", import.meta.url), "utf8");
+  assert.ok(migration.includes(JSON.stringify(processingPipelineVersions)));
+  assert.ok(migration.includes("PROCESSING_WORKER_DRAIN_REQUIRED"));
 });
 
 test("migration 020 fences pre-versioning workers", () => {

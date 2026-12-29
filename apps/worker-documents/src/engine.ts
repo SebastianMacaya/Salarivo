@@ -1,5 +1,5 @@
 import { validateLayoutAliases, type LayoutAliases } from '@salarivo/database/document-layouts';
-import { detectDocumentCountry, type DocumentCountry } from './document-country.ts';
+import { hasSignedPayrollSummary, detectDocumentCountry, type DocumentCountry } from './document-country.ts';
 
 export type FieldSource = 'PDF_TEXT' | 'OCR' | 'RULE';
 
@@ -486,6 +486,10 @@ export function classifyPayrollText(text: string, lowThreshold = 0.2, highThresh
       confidence += weight;
     }
   }
+  if (hasSignedPayrollSummary(normalized)) {
+    signals.push('resumen_sueldos');
+    confidence += 0.36;
+  }
   if (/\b(?:factura|comprobante\s+de\s+compra|iva\s+responsable)\b/.test(normalized)) {
     signals.push('documento_comercial');
     confidence -= 0.45;
@@ -542,9 +546,10 @@ function cleanEmployerCandidate(raw: string): string | null {
   return value.length >= 2 && /\p{L}/u.test(value) ? value : null;
 }
 
-function extractEmployer(lines: string[]): EmployerCandidate | null {
+function extractEmployer(lines: string[], signed = false): EmployerCandidate | null {
   for (const line of lines.slice(0, 16)) {
-    const match = /^\s*(?:empleador|raz[oó]n\s+social|empresa)\s*[:\-]\s*(.+)$/i.exec(line);
+    const match = /^\s*(?:empleador|raz[oó]n\s+social|empresa)\s*[:\-]\s*(.+)$/i.exec(line)
+      ?? (signed ? /^\s*empresa[ \t]{2,}(.+)$/i.exec(line) : null);
     const raw = match?.[1]?.split(/\s{2,}/, 1)[0]?.trim();
     const value = raw ? cleanEmployerCandidate(raw) : null;
     if (raw && value) return { confidence: 0.82, raw: raw.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 160), value };
@@ -803,23 +808,31 @@ function settlementType(
   text: string,
   lineItems: PayrollLineItem[],
   completeLineItems: boolean,
+  gross: Amount | null,
 ): PayrollExtraction['settlementType'] {
   const descriptors = text.split(/\r?\n/)
     .map((line) => fold(line).trim())
     .filter((line) => /^(?:tipo\s+(?:de\s+)?liquidacion|liquidacion|recibo\s+de)\b/.test(line)
-      || /^(?:sac|aguinaldo|vacaciones|bono|premio|retroactiv[oa]|comision(?:es)?|horas?\s+extra|indemnizacion|ajuste(?:\s+a\s+favor)?|reintegro|devolucion|credito)$/.test(line))
+      || /^(?:vacaciones|retroactiv[oa]|comision(?:es)?|horas?\s+extra|indemnizacion|ajuste(?:\s+a\s+favor)?|reintegro|devolucion|credito)$/.test(line))
     .join('\n');
   if (/\bliquidacion\s+final\b/.test(descriptors)) return 'LIQUIDACION_FINAL';
   if (/\bindemnizacion\b/.test(descriptors)) return 'INDEMNIZACION';
-  if (/\b(?:sac|aguinaldo)\b/.test(descriptors)) return 'SAC';
+  const declared = /^(?:(?:tipo\s+(?:de\s+)?)?liquidacion|recibo\s+de)\s*[:\-]?\s*(?:de\s+)?(sac|aguinaldo|sueldo\s+anual\s+complementario|bono|premio|gratificacion)\b/m.exec(descriptors);
+  if (declared) return /^(?:bono|premio|gratificacion)$/.test(declared[1]!) ? 'BONO' : 'SAC';
   if (/\bvacaciones\b/.test(descriptors)) return 'VACACIONES';
-  if (/\b(?:bono|premio)\b/.test(descriptors)) return 'BONO';
   if (/\bretroactiv[oa]\b/.test(descriptors)) return 'RETROACTIVO';
   if (/\bcomision(?:es)?\b/.test(descriptors)) return 'COMISION';
   if (/\bhoras?\s+extra\b/.test(descriptors)) return 'HORAS_EXTRA';
   if (/\b(?:reintegro|devolucion|credito|ajuste\s+a\s+favor)\b/.test(descriptors)) return 'REINTEGRO';
   if (/\bajuste\b/.test(descriptors)) return 'AJUSTE';
   const earnings = lineItems.filter(({ itemType }) => itemType === 'EARNING');
+  // Outside a table unknown items are skipped. A single special earning must
+  // account for the entire positive gross before it can identify the payslip.
+  const only = earnings.length === 1 ? earnings[0] : undefined;
+  if (only && (only.normalizedConceptCode === 'SAC' || only.normalizedConceptCode === 'BONUS')) {
+    if (!gross || gross.value === '0.00' || gross.value.startsWith('-') || only.amount !== gross.value) return 'NORMAL';
+    return only.normalizedConceptCode === 'SAC' ? 'SAC' : 'BONO';
+  }
   const codes = new Set(earnings.map(({ normalizedConceptCode }) => normalizedConceptCode));
   if (completeLineItems && earnings.length
     && earnings.every(({ isRecurring }) => isRecurring === false) && codes.size === 1) {
@@ -847,10 +860,10 @@ const concepts: Array<{
   { code: 'PAMI', pattern: /(?:ley\s*19\.?032|pami)/, recurring: true, type: 'DEDUCTION' },
   { code: 'INCOME_TAX', pattern: /(?:ganancias|impuesto\s+a\s+las\s+ganancias|(?:imp\.?|impuesto)\s+a\s+los\s+ingresos\s+personales)/, recurring: true, type: 'DEDUCTION' },
   { code: 'UNION_DUES', pattern: /(?:sindicato|cuota\s+sindical)/, recurring: true, type: 'DEDUCTION' },
-  { code: 'SAC', pattern: /\b(?:sac|aguinaldo|sueldo\s+anual\s+complementario)\b/, recurring: false, type: 'EARNING' },
+  { code: 'SAC', pattern: /^\s*(?:\d{1,8}\s*(?:[-–:]\s*)?)?(?:sac|aguinaldo|sueldo\s+anual\s+complementario)\b/, recurring: false, type: 'EARNING' },
   { code: 'RETROACTIVE', pattern: /\bretroactiv[oa]s?\b/, recurring: false, type: 'EARNING' },
   { code: 'VACATION', pattern: /\bvacacion(?:es|al)?\b/, recurring: false, type: 'EARNING' },
-  { code: 'BONUS', pattern: /\b(?:bonos?|premios?)\b/, recurring: false, type: 'EARNING' },
+  { code: 'BONUS', pattern: /^\s*(?:\d{1,8}\s*(?:[-–:]\s*)?)?(?:bonos?|premios?|gratificacion(?:es)?)\b(?!\s+(?:mensual|habitual|ordinaria|recurrente)\b)/, recurring: false, type: 'EARNING' },
   { code: 'COMMISSION', pattern: /\bcomision(?:es)?\b/, recurring: false, type: 'EARNING' },
   { code: 'OVERTIME', pattern: /horas?\s+extra/, recurring: false, type: 'EARNING' },
   { code: 'REIMBURSEMENT', pattern: /\b(?:reintegros?|devoluciones?|creditos?|ajustes?\s+a\s+favor)\b/, recurring: false, type: 'EARNING' },
@@ -1022,16 +1035,108 @@ function extractAliasPeriod(lines: string[], aliases: readonly string[] | undefi
   return candidates.length === 1 ? candidates[0]! : null;
 }
 
+// A signed "Monto" table follows a separate employer-contributions table.
+// The same period heading can be repeated on a second, informational page.
+function signedPeriod(lines: string[]) {
+  let period: { raw: string; value: string } | null = null;
+  for (const [index, header] of lines.entries()) {
+    if (!/\bm(?:es)?\s+ano\s+apellido\s+y\s+nombre\b/.test(fold(header))) continue;
+    const matches = lines.slice(index + 1, index + 7)
+      .map((line) => /^\s*(0?[1-9]|1[0-2])\s+(20\d{2})(?=\s|$)/.exec(line)).filter((m) => m !== null);
+    const row = matches[0];
+    if (matches.length !== 1 || !row) return null;
+    const value = row[2] + '-' + row[1]!.padStart(2, '0');
+    if (period && period.value !== value) return null;
+    period = { raw: row[0].trim(), value };
+  }
+  return period;
+}
+
+function signedSummary(lines: string[]) {
+  const start = lines.findIndex(l => /^\s*total\s+sueldos\s+\$/i.test(l));
+  const end = lines.findIndex(l => /^\s*remunerativo\s*:/i.test(l));
+  if (start < 0 || end < start + 3 || end > start + 302
+    || !/^\s*concepto\s+unidad\s+base\s+monto\s*$/i.test(lines[start + 1]!)
+    || lines.slice(start + 1).some(l => /^\s*total\s+sueldos\s+\$/i.test(l))
+    || lines.slice(end + 1).some(l => /^\s*remunerativo\s*:/i.test(l))) return null;
+
+  function labeledAmount(part: string | undefined): Amount | null {
+    if (!part || !/^\s*\$\s*-?[\d.]+,\d{2}\s*$/.test(part)) return null;
+    const raw = part.trim();
+    const value = parseArgentineAmount(raw);
+    return value ? { raw, value } : null;
+  }
+  const [rem, nonRem, discount, ...more] = lines[end]!
+    .replace(/^\s*remunerativo\s*:/i, '').split(/\s+(?:no\s+remunerativo|descuentos)\s*:/i);
+  const remunerative = labeledAmount(rem);
+  const nonRemunerative = labeledAmount(nonRem);
+  const deductions = labeledAmount(discount);
+  const gross = labeledAmount(lines[start]!.replace(/^\s*total\s+sueldos\s+/i, ''));
+  const net = labeledAmount(lines[end + 1]?.split(/\bsueldo\s+neto\s*/i)[1]);
+  if (more.length || !gross || !remunerative || !nonRemunerative || !deductions || !net
+    || !/no\s+remunerativo\s*:.*descuentos\s*:/i.test(lines[end]!)) return null;
+  return { gross, remunerative, nonRemunerative, deductions, net, body: lines.slice(start + 2, end) };
+}
+
+// Negative earnings (leave reversals, for example) are not necessarily
+// deductions. Only accept one unambiguous split reconciling all three groups.
+function signedItems(table: NonNullable<ReturnType<typeof signedSummary>>): PayrollLineItem[] | null {
+  const rows: { label: string; amount: string; concept: typeof concepts[number] | undefined }[] = [];
+  const sums = [0n];
+  const cents = (value: string) => BigInt(value.replace('.', ''));
+  for (const line of table.body) {
+    const row = /^\s*\d{1,8}\s*[-–]\s*(.+)$/.exec(line);
+    const token = row && amountAtEnd.exec(row[1]!);
+    if (!token || !row || !/,\d{2}$/.test(token[0].trim())) return null;
+    const raw = token[0].trim();
+    const value = parseArgentineAmount(raw);
+    const label = lineDescription(row[1]!.slice(0, token.index).split(/\s{2,}/)[0]!, 240);
+    if (!value || !label) return null;
+    const normalized = fold(label);
+    rows.push({ label, amount: value, concept: concepts.find(c => c.pattern.test(normalized)) });
+    sums.push(sums.at(-1)! + cents(value));
+  }
+  const rem = cents(table.remunerative.value);
+  const discount = cents(table.deductions.value);
+  if (sums.at(-1) !== rem - discount + cents(table.nonRemunerative.value)) return null;
+  const left = sums.flatMap((s,i) => s === rem ? [i] : []);
+  const right = sums.flatMap((s,i) => s === rem - discount ? [i] : []);
+  if (left.length !== 1 || right.length !== 1 || left[0]! > right[0]!) return null;
+  const result: PayrollLineItem[] = [];
+  for (const [i, row] of rows.entries()) {
+    const deduction = i >= left[0]! && i < right[0]!;
+    if (row.concept && (row.concept.type === 'DEDUCTION') !== deduction) return null;
+    if (deduction && !row.amount.startsWith('-')) return null;
+    result.push(deduction ? {
+      amount: row.amount.slice(1), confidence: 0.86, itemType: 'DEDUCTION',
+      rawDescription: 'Deducción', normalizedConceptCode: null, isRecurring: null,
+    } : {
+      amount: row.amount, confidence: 0.86, itemType: 'EARNING',
+      rawDescription: row.label, normalizedConceptCode: row.concept?.code ?? null,
+      isRecurring: row.concept?.recurring ?? null,
+      sourceField: i < left[0]! ? 'settlement.remunerativeAmount' : 'settlement.nonRemunerativeAmount',
+    });
+  }
+  return result;
+}
+
 export function extractArgentinePayroll(text: string, source: Exclude<FieldSource, 'RULE'>, layoutAliases?: LayoutAliases): PayrollExtraction {
   const aliases = validateLayoutAliases(layoutAliases) ?? {};
   const lines = text.split(/\r?\n/).filter((line) => line.trim());
-  const period = extractPeriod(text) ?? extractAliasPeriod(lines, aliases['settlement.payrollPeriod']);
-  const payrollTable = findPayrollTable(lines);
-  const tableTotals = extractTotalsTable(payrollTable);
+  const signed = hasSignedPayrollSummary(fold(text));
+  const summary = signed ? signedSummary(lines) : null;
+  const signedRows = summary && signedItems(summary);
+  const period = signed ? signedPeriod(lines) : extractPeriod(text) ?? extractAliasPeriod(lines, aliases['settlement.payrollPeriod']);
+  const payrollTable = signed ? null : findPayrollTable(lines);
+  const tableTotals = summary ?? extractTotalsTable(payrollTable);
   const linesOutsideTable = payrollTable
     ? lines.map((line, index) => index >= payrollTable.headerIndex && index < payrollTable.totalIndex ? '' : line)
     : lines;
-  const basic = extractTableBasic(lines, payrollTable) ?? extractAmount(linesOutsideTable, basicAmountLabels)
+  const basicItems = signedRows?.filter(item => item.normalizedConceptCode === 'BASIC_SALARY'
+    && /(?:sueldo|salario|remuneracion)\s+basic[oa]/.test(fold(item.rawDescription)));
+  const explicitBasic = basicItems?.length === 1 ? basicItems[0] : undefined;
+  const basic = explicitBasic ? { raw: explicitBasic.amount, value: explicitBasic.amount, confidence: 0.86 }
+    : extractTableBasic(lines, payrollTable) ?? extractAmount(linesOutsideTable, basicAmountLabels)
     ?? extractAliasAmount(linesOutsideTable, aliases['settlement.basicAmount']);
   const remunerative = tableTotals?.remunerative
     ?? extractStackedAmount(lines, remunerativeAmountLabels, payrollTable)
@@ -1048,24 +1153,24 @@ export function extractArgentinePayroll(text: string, source: Exclude<FieldSourc
     source: 'RULE' as const,
     value: summarizedGrossValue,
   } : null;
-  const gross = tableTotals?.gross ?? extractAmount(lines, grossAmountLabels) ?? summarizedGross
+  const gross = signed && !signedRows ? null : tableTotals?.gross ?? extractAmount(lines, grossAmountLabels) ?? summarizedGross
     ?? extractAliasAmount(linesOutsideTable, aliases['settlement.grossAmount']);
   const deductions = tableTotals?.deductions ?? extractAmount(lines, deductionAmountLabels)
     ?? extractAliasAmount(linesOutsideTable, aliases['settlement.deductionsAmount']);
-  const netLabelFound = hasAmountLabel(lines, netAmountLabels);
+  const netLabelFound = !!summary || hasAmountLabel(lines, netAmountLabels);
   const derivedNet = payrollTable && gross && deductions && netLabelFound
     ? subtractAmounts(gross.value, deductions.value)
     : null;
-  const net = extractAmount(lines, netAmountLabels) ?? (derivedNet ? {
+  const net = summary?.net ?? extractAmount(lines, netAmountLabels) ?? (derivedNet ? {
     confidence: 0.8,
     raw: `${gross!.raw} - ${deductions!.raw}`,
     source: 'RULE' as const,
     value: derivedNet,
   } : null) ?? extractAliasAmount(linesOutsideTable, aliases['settlement.netAmount']);
-  const employer = extractEmployer(lines);
+  const employer = extractEmployer(lines, signed);
   const employerName = employer?.value ?? null;
-  const lineItems = extractLineItems(lines, payrollTable);
-  const type = settlementType(text, lineItems, payrollTable !== null);
+  const lineItems = signed ? signedRows ?? [] : extractLineItems(lines, payrollTable);
+  const type = settlementType(text, lineItems, payrollTable !== null || !!signedRows, gross);
   const fields: ExtractedField[] = [{
     confidence: 0.8,
     fieldPath: 'settlement.type',
@@ -1079,7 +1184,7 @@ export function extractArgentinePayroll(text: string, source: Exclude<FieldSourc
     || aliasValues(lines, aliases['settlement.payrollPeriod']).length > 0));
   if (employer) fields.push({ confidence: employer.confidence, fieldPath: 'employer.name', interpretedValue: employer.value, rawValue: employer.raw, source });
   else fields.push(missingField('employer.name', lines.some((line) => /^\s*(?:empleador|razon\s+social|empresa)\s*[:\-]/.test(fold(line)))));
-  const splitTable = Boolean(payrollTable && !payrollTable.combinedEarnings);
+  const splitTable = Boolean(summary || payrollTable && !payrollTable.combinedEarnings);
   for (const [fieldPath, amount, labelFound] of [
     ['settlement.basicAmount', basic, hasAmountLabel(lines, basicAmountLabels)],
     ['settlement.grossAmount', gross, Boolean(tableTotals?.gross) || hasAmountLabel(lines, grossAmountLabels)
@@ -1110,7 +1215,7 @@ export function extractArgentinePayroll(text: string, source: Exclude<FieldSourc
     fields,
     grossAmount: gross?.value ?? null,
     lineItems,
-    needsReview: !period || !gross || !net || !deductions || !totalsBalance(gross, deductions, net)
+    needsReview: (signed && !signedRows) || !period || !gross || !net || !deductions || !totalsBalance(gross, deductions, net)
       || !componentsBalance(gross, remunerative, nonRemunerative)
       || !deductionsMatchTotal(lineItems, deductions),
     netAmount: net?.value ?? null,

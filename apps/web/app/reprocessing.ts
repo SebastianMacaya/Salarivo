@@ -110,13 +110,19 @@ export type ReprocessingBatch = {
 
 export function analysisPresentation(analysis: DocumentAnalysis) {
   if (analysis.reprocess.inProgress || ['RUNNING', 'PROCESSING'].includes(analysis.status)) {
+    if (!analysis.activeRunId) {
+      return { tone: 'pending', title: 'Analizando el documento', body: 'Te avisaremos acá cuando termine la lectura.' };
+    }
     return { tone: 'pending', title: 'Buscando una mejora', body: 'La versión activa sigue disponible mientras analizamos y comparamos el nuevo resultado.' };
   }
   if (analysis.issues.some((issue) => issue.code.startsWith('COUNTRY_') && issue.severity !== 'INFO')) {
     return { tone: 'warning', title: 'Jurisdicción para revisar', body: 'Revisá el país del empleo y la asociación del documento antes de volver a analizarlo.' };
   }
   if (analysis.status === 'FAILED' || analysis.reprocess.latestOutcome === 'FAILED') {
-    return { tone: 'danger', title: 'La mejora no pudo completarse', body: analysis.activeRunId ? 'Conservamos intacta la versión que ya estaba activa.' : 'El intento falló sin reemplazar ningún resultado anterior.' };
+    if (!analysis.activeRunId) {
+      return { tone: 'danger', title: 'No se pudo analizar el documento', body: 'La lectura terminó sin generar datos salariales.' };
+    }
+    return { tone: 'danger', title: 'La mejora no pudo completarse', body: 'Conservamos intacta la versión que ya estaba activa.' };
   }
   if (analysis.status === 'CANCELLED' || analysis.reprocess.latestOutcome === 'CANCELLED') {
     return { tone: 'warning', title: 'Análisis cancelado', body: analysis.activeRunId ? 'La versión activa se conservó sin cambios.' : 'El intento quedó cancelado y se puede reintentar cuando esté disponible.' };
@@ -132,8 +138,14 @@ export function analysisPresentation(analysis: DocumentAnalysis) {
       ? { tone: 'warning', title: 'Mejora aplicada, revisión pendiente', body: 'El resultado nuevo quedó activo, pero necesita revisión antes de volver a incluirlo en las estadísticas.' }
       : { tone: 'ready', title: 'Mejora aplicada', body: 'La comparación confirmó un resultado mejor y quedó activo.' };
   }
-  if (analysis.status === 'REVIEW_REQUIRED' || analysis.reprocess.latestOutcome === 'REVIEW_REQUIRED') {
+  if (analysis.activeRunId && analysis.currentRun?.decisionRequired) {
     return { tone: 'warning', title: 'Nueva lectura para confirmar', body: 'Compará el cambio y elegí cuál conservar.' };
+  }
+  if (analysis.status === 'REVIEW_REQUIRED' || analysis.reprocess.latestOutcome === 'REVIEW_REQUIRED') {
+    if (analysis.activeRunId && analysis.currentRun && !analysis.currentRun.active) {
+      return { tone: 'ready', title: 'Lectura anterior conservada', body: 'Esta versión no tiene cambios pendientes de confirmación.' };
+    }
+    return { tone: 'warning', title: 'Revisá los datos del recibo', body: 'Verificá los datos detectados y completá la información que falte.' };
   }
   if (analysis.reprocess.latestOutcome === 'UNCHANGED') {
     return { tone: 'ready', title: 'Análisis actualizado', body: 'La versión nueva no cambió los datos útiles; conservamos el resultado activo.' };
@@ -216,7 +228,7 @@ export function processingRunDecisionPayload(
 
 export function runOutcomeLabel(outcome: string) {
   return ({
-    NOT_EVALUATED: 'Pendiente de comparación',
+    NOT_EVALUATED: 'Sin comparación',
     PROMOTED: 'Mejora aplicada',
     UNCHANGED: 'Sin cambios útiles',
     REVIEW_REQUIRED: 'Requiere revisión',

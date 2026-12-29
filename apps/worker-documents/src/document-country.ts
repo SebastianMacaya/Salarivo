@@ -16,15 +16,24 @@ export type ClassifiedDocumentCountry = DocumentCountry & {
   issues: string[];
 };
 
+// The signed single-amount layout has no "Recibo de sueldo" heading.
+// These are labels only. Coded pay rows and amounts are validated separately.
+export function hasSignedPayrollSummary(normalized: string): boolean {
+  return /\btotal\s+sueldos\b/.test(normalized)
+    && /\bconcepto\s+unidad\s+base\s+monto\b/.test(normalized)
+    && /\bremunerativo\s*:[^\r\n]{1,140}\bno\s+remunerativo\s*:[^\r\n]{1,140}\bdescuentos\s*:/.test(normalized)
+    && /\bsueldo\s+neto\s*\$/.test(normalized);
+}
+
 // Closed signals only: identifiers and OCR text never leave the document pipeline.
 export function detectDocumentCountry(text: string): DocumentCountry {
   const normalized = text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-  const payroll = /\b(?:recibo\s+(?:de\s+)?(?:sueldo|haberes)|liquidacion\s+(?:de\s+)?(?:haberes|sueldos?)|payslip|pay\s+statement|nomina|holerite)\b/.test(normalized);
+  const payroll = hasSignedPayrollSummary(normalized) || /\b(?:recibo\s+(?:de\s+)?(?:sueldo|haberes)|liquidacion\s+(?:de\s+)?(?:haberes|sueldos?)|payslip|pay\s+statement|nomina|holerite)\b/.test(normalized);
   const labeledCode = /^\s*(?:pais|country)(?:\s+(?:de\s+)?(?:empleo|laboral))?\s*:\s*([a-z]{2})\s*$/m.exec(normalized)?.[1]?.toUpperCase();
   if (payroll && labeledCode && getCountry(labeledCode)) {
     return { countryCode: labeledCode, source: 'DOCUMENT_DETECTION', confidence: 'MEDIUM' };
   }
-  const fiscalIdentifier = /\bcu(?:it|il)\s*[:.-]?\s*\d{2}[-\s]?\d{8}[-\s]?\d\b/.test(normalized);
+  const fiscalIdentifier = /\bc\.?u\.?i\.?(?:t|l)\.?(?:[ \t]+empleador)?\s*[:.-]?\s*\d{2}[-\s]?\d{8}[-\s]?\d\b/.test(normalized);
   const explicitCountry = /\b(?:argentina|ars|pesos argentinos)\b/.test(normalized);
   if (payroll && (fiscalIdentifier || explicitCountry)) {
     return { countryCode: 'AR', source: 'DOCUMENT_DETECTION', confidence: fiscalIdentifier ? 'HIGH' : 'MEDIUM' };

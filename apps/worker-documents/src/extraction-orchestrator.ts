@@ -10,7 +10,7 @@ import {
 import { OCRProviderError, type OCRResult } from './ocr-provider.ts';
 import { documentLayoutParserVersion, type ApprovedDocumentLayout } from '@salarivo/database/document-layouts';
 import { fingerprintLayout, layoutFingerprintVersion } from './layout-fingerprint.ts';
-import { classifyDocumentCountry, type ClassifiedDocumentCountry, type DocumentCountryContext } from './document-country.ts';
+import { classifyDocumentCountry, hasSignedPayrollSummary, type ClassifiedDocumentCountry, type DocumentCountryContext } from './document-country.ts';
 
 export type OCRTriggerReason = 'NO_NATIVE_TEXT' | 'UNKNOWN_EMPLOYER' | 'FIELD_RECOVERY' | 'PARSER_PARTIAL_RESULT';
 export type ExtractionText = { text: string; evidence: TextEvidencePage[]; source: Exclude<FieldSource, 'RULE'> };
@@ -32,8 +32,12 @@ type LayoutResolver = (text: string, employerName: string, countryCode: string) 
 export function ocrFallbackReason(text: string, extraction: PayrollExtraction): OCRTriggerReason | null {
   if (text.trim().length < 80) return 'NO_NATIVE_TEXT';
   if (!extraction.employerName) return 'UNKNOWN_EMPLOYER';
+  // A negotiated minimum on a reconciled signed statement isn't evidence
+  // of a missing, separately printed basic salary. Don't send it for OCR.
+  const hasMinimum = hasSignedPayrollSummary(text.toLowerCase()) && extraction.lineItems.some(item =>
+    item.normalizedConceptCode === 'BASIC_SALARY' && /sueldo\s+m[ií]nimo\s+conformado/i.test(item.rawDescription));
   const missing = !extraction.payrollPeriod || !extraction.grossAmount || !extraction.netAmount
-    || !extraction.deductionsAmount || (extraction.settlementType === 'NORMAL' && !extraction.basicAmount);
+    || !extraction.deductionsAmount || (extraction.settlementType === 'NORMAL' && !extraction.basicAmount && !hasMinimum);
   if (missing) return 'FIELD_RECOVERY';
   return payrollExtractionNeedsReview(extraction) ? 'PARSER_PARTIAL_RESULT' : null;
 }

@@ -64,6 +64,15 @@ async function fill(selector, value) {
   await browser.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
 }
 async function back() { await browser.evaluate('history.back(); true'); }
+async function selectOption(selector, value) {
+  await browser.evaluate(`(() => { const el=document.querySelector(${JSON.stringify(selector)}); el.value=${JSON.stringify(value)}; el.dispatchEvent(new Event('change',{bubbles:true})); })()`);
+  await settle();
+}
+async function selectPayroll() {
+  await browser.waitFor('document.querySelector("input[type=file]")');
+  await browser.evaluate(`(() => { const transfer=new DataTransfer(); transfer.items.add(new File([${JSON.stringify(syntheticPdf())}], 'synthetic-payroll.pdf', {type:'application/pdf'})); const input=document.querySelector('input[type=file]'); input.files=transfer.files; input.dispatchEvent(new Event('change',{bubbles:true})); })()`);
+  await textClick('Iniciar importación');
+}
 async function forward() { await browser.evaluate('history.forward(); true'); }
 async function review() { await browser.waitFor('document.querySelector("#review-title")'); }
 async function openFromBottom() {
@@ -265,12 +274,47 @@ try {
     dialogAccept = true; await textClick('Cancelar', 'dialog button');
     await browser.waitFor('!document.querySelector("#employment-confirmation-title")');
   });
+  await check('duplicate-opens-whole-account-including-orphan-then-scopes-by-employment', async () => {
+    await visit('/?section=import', { duplicateUpload: true, orphanReceipt: true });
+    await selectPayroll();
+    await browser.waitFor('document.body.innerText.includes("1 duplicado descartado")');
+    await textClick('Ver documentos de toda mi cuenta');
+    await browser.waitFor('document.querySelectorAll(".document-row").length === 2');
+    assert.deepEqual(await browser.evaluate('window.__salarivoFixture.documentQuery'), { limit: '100' });
+    assert.ok(await browser.evaluate('document.querySelector(".document-row").innerText.includes("Sin asociar")'));
+    await click('.document-row'); await review();
+    await back(); await browser.waitFor('!document.querySelector("#review-title")');
+    await reload();
+    const picker = 'select[aria-label="Alcance de documentos"]';
+    assert.equal(await browser.evaluate(`document.querySelector('${picker}').value`), 'account');
+    await selectOption(picker, 'employment');
+    await browser.waitFor('document.querySelectorAll(".document-row").length === 1');
+    assert.equal(await browser.evaluate('window.__salarivoFixture.documentQuery.employmentContext'), id(10));
+    await selectOption(picker, 'unassociated');
+    await browser.waitFor('document.querySelector(".document-row")?.innerText.includes("Sin asociar")');
+    assert.deepEqual(await browser.evaluate('window.__salarivoFixture.documentQuery'), { limit: '100', employmentId: 'unassociated' });
+    await textClick('Recibos', '.document-kind button');
+    await click('.document-check input');
+    await selectOption('select[aria-label="Empleo para asociar"]', id(10));
+    await click('.bulk-association button');
+    await browser.waitFor('document.body.innerText.includes("No encontramos documentos")');
+    assert.deepEqual(await browser.evaluate('window.__salarivoFixture.linked'), { employmentId: id(10), documentIds: [id(319)] });
+    await click('#history-tab-summary'); await settle();
+    assert.ok(await browser.evaluate('!new URLSearchParams(location.search).has("documentScope") && !!document.querySelector(".scope-control")'));
+    assert.equal(await browser.evaluate('window.__salarivoFixture.documentQuery.employmentContext'), id(10));
+    assert.ok(await browser.evaluate('!window.__salarivoFixture.calls.some(c=>c.path.endsWith("/decision")||c.path.endsWith("/original"))'));
+  });
+  await check('recent-pending-review-includes-unassociated-and-masks-names', async () => {
+    await visit('/?section=summary', { orphanReceipt: true, private: true });
+    await textClick('Revisar pendientes');
+    await browser.waitFor('document.querySelector("#document-results .document-row")');
+    assert.deepEqual(await browser.evaluate('window.__salarivoFixture.documentQuery'), { limit: '100', statusGroup: 'REVIEW' });
+    assert.ok(await browser.evaluate('!document.querySelector("#document-results").innerText.includes("pendiente.pdf") && document.querySelector("#document-results").innerText.includes("Documento privado")'));
+  });
   await check('import-busy-back-preserves-transfer', async () => {
     await visit('/?section=summary', { holdUpload: true });
     await textClick('Subir', '.mobile-navigation button');
-    await browser.waitFor('document.querySelector("input[type=file]")');
-    await browser.evaluate(`(() => { const transfer=new DataTransfer(); transfer.items.add(new File([${JSON.stringify(syntheticPdf())}], 'synthetic-payroll.pdf', {type:'application/pdf'})); const input=document.querySelector('input[type=file]'); input.files=transfer.files; input.dispatchEvent(new Event('change',{bubbles:true})); })()`);
-    await textClick('Iniciar importación');
+    await selectPayroll();
     await browser.waitFor('typeof window.__salarivoFixture.releaseUpload === "function"');
     await back();
     await browser.evaluate('new Promise(resolve=>setTimeout(resolve,250))');

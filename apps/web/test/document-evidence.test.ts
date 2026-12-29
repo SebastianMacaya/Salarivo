@@ -18,6 +18,19 @@ import { createStepUpGate } from '../app/sensitive-action.ts';
 const documentId = '11111111-1111-4111-8111-111111111111';
 const evidenceId = '22222222-2222-4222-8222-222222222222';
 const employmentId = '33333333-3333-4333-8333-333333333333';
+test('el alcance documental se conserva en la revisión y no se traslada al análisis salarial', () => {
+  for (const documentScope of ['account', 'unassociated'] as const) {
+    const path = writeOwnerLocation('', { section: 'history', tab: 'documents', employmentId, documentScope });
+    const detail = writeDocumentLocation(path, { documentId });
+    assert.equal(readOwnerLocation(detail).documentScope, documentScope);
+    assert.equal(readOwnerLocation(writeDocumentLocation(detail, null)).documentScope, documentScope);
+    assert.equal(writeOwnerLocation(path, { tab: 'summary' }), `?section=history&employmentId=${employmentId}&tab=summary`);
+    assert.equal(readOwnerLocation(writeOwnerLocation(path, { documentScope: null })).documentScope, undefined);
+  }
+  assert.equal(readOwnerLocation('?section=history&tab=documents&documentScope=unknown').documentScope, undefined);
+  assert.equal(readOwnerLocation('?section=history&tab=evolution&documentScope=account').documentScope, undefined);
+});
+
 test('el simulador conserva sólo navegación y descarta overrides salariales de la URL', () => {
   assert.equal(writeOwnerLocation(`?monthlyRemuneration=1000000&terminationDate=2026-09-05`, { section: 'termination', employmentId }), `?section=termination&employmentId=${employmentId}`);
   assert.deepEqual(readOwnerLocation(`?section=termination&employmentId=${employmentId}`), { section: 'termination', employmentId });

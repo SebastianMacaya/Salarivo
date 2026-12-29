@@ -39,12 +39,32 @@ test('prioriza una mejora disponible sobre el PROMOTED histórico del backfill',
 
 test('distingue procesamiento, revisión, fallo, sin cambios y análisis parcial', () => {
   assert.equal(analysisPresentation(analysis({ reprocess: { available: false, inProgress: true, latestOutcome: null } })).title, 'Buscando una mejora');
-  assert.equal(analysisPresentation(analysis({ status: 'REVIEW_REQUIRED' })).title, 'Nueva lectura para confirmar');
+  assert.equal(analysisPresentation(analysis({ status: 'REVIEW_REQUIRED' })).title, 'Revisá los datos del recibo');
   assert.equal(analysisPresentation(analysis({ status: 'FAILED' })).title, 'La mejora no pudo completarse');
   assert.equal(analysisPresentation(analysis({ reprocess: { available: false, inProgress: false, latestOutcome: 'UNCHANGED' } })).title, 'Análisis actualizado');
   assert.equal(analysisPresentation(analysis({ status: 'REVIEW_REQUIRED', reprocess: { available: false, inProgress: false, latestOutcome: 'REJECTED_REGRESSION' } })).title, 'Se conservó el mejor resultado');
   assert.equal(analysisPresentation(analysis({ status: 'REVIEW_REQUIRED', reprocess: { available: false, inProgress: false, latestOutcome: 'PROMOTED' } })).title, 'Mejora aplicada, revisión pendiente');
   assert.equal(analysisPresentation(analysis({ status: 'COMPLETED_WITH_WARNINGS' })).title, 'Análisis con observaciones');
+});
+
+test('la primera lectura y la clasificación sin base no ofrecen comparar versiones', () => {
+  const first = {
+    id: '22222222-2222-4222-8222-222222222222', processingVersion: 1, status: 'REVIEW_REQUIRED',
+    triggerKind: 'INITIAL_UPLOAD', parserVersion: '1', pipelineFingerprint: null, resultSchemaVersion: null,
+    promotionOutcome: 'REVIEW_REQUIRED', promotedAt: null, startedAt: null, finishedAt: null,
+    active: false, decisionRequired: false,
+  };
+  const pending = analysis({ status: first.status, currentRun: first, activeRunId: null });
+  assert.doesNotMatch(analysisPresentation(pending).title, /Nueva lectura/);
+  assert.equal(analysisPresentation({ ...pending, status: 'PROCESSING' }).title, 'Analizando el documento');
+  assert.equal(analysisPresentation({ ...pending, status: 'FAILED' }).title, 'No se pudo analizar el documento');
+  const proposed = analysis({
+    status: first.status,
+    currentRun: { ...first, processingVersion: 2, triggerKind: 'USER_REPROCESS', decisionRequired: true },
+    reprocess: { available: false, inProgress: false, latestOutcome: 'REVIEW_REQUIRED' },
+  });
+  assert.equal(analysisPresentation(proposed).title, 'Nueva lectura para confirmar');
+  assert.equal(analysisPresentation({ ...proposed, currentRun: { ...proposed.currentRun!, decisionRequired: false } }).title, 'Lectura anterior conservada');
 });
 
 test('resume el lote incluyendo resultados conservados', () => {

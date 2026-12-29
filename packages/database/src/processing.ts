@@ -35,10 +35,10 @@ export const promotionOutcomes = [
 export type PromotionOutcome = (typeof promotionOutcomes)[number];
 
 export const processingPipelineVersions = {
-  classifier: "7",
+  classifier: "8",
   extractor: "7",
-  parser: "10",
-  normalizer: "6",
+  parser: "11",
+  normalizer: "7",
   resultSchema: "1",
 } as const;
 
@@ -75,6 +75,11 @@ export const parserFixCatalog = [
     affectedFieldPath: "settlement.basicAmount",
     introducedInParserVersion: "7",
   },
+  ...(["payrollPeriod", "grossAmount", "netAmount", "deductionsAmount"] as const).map(field => ({
+    issueCode: "CRITICAL_FIELD_MISSING",
+    affectedFieldPath: `settlement.${field}`,
+    introducedInParserVersion: "11",
+  } as const)),
 ] as const;
 
 export type ParserFix = (typeof parserFixCatalog)[number];

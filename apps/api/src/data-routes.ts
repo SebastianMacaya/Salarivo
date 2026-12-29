@@ -39,11 +39,13 @@ import {
   enqueueReprocessing,
   enqueueReprocessingBatch,
   countReprocessingCandidates,
+  documentDecisionRequiredSql,
   findCompatibleProcessingRuns,
   findReprocessingCandidates,
   loadProcessingAnalysis,
   loadProcessingComparisonPreview,
   loadReprocessingBatch,
+  processingRunDecisionRequiredSql,
   processingRunView,
   promoteProcessingRun,
   refreshReprocessingBatch,
@@ -476,21 +478,6 @@ const documentProjectionJoin = `
        AND field.extraction_run_id = document.active_extraction_run_id
   ) projection ON true`;
 
-const processingRunDecisionRequiredSql = (runAlias: "review_run" | "run") => `(
-  ${runAlias}.id IS DISTINCT FROM document.active_extraction_run_id
-  AND ${runAlias}.status IN ('COMPLETED', 'COMPLETED_WITH_WARNINGS', 'REVIEW_REQUIRED')
-  AND ${runAlias}.promotion_outcome = 'REVIEW_REQUIRED'
-  AND ${runAlias}.pipeline_fingerprint = '${currentPipelineFingerprint}'
-  AND ${runAlias}.base_extraction_run_id IS NOT DISTINCT FROM document.active_extraction_run_id
-)`;
-
-const documentDecisionRequiredSql = `EXISTS (
-    SELECT 1 FROM extraction_runs review_run
-     WHERE review_run.user_id = document.user_id
-       AND review_run.document_id = document.id
-       AND ${processingRunDecisionRequiredSql("review_run")}
-  )`;
-
 const documentNeedsReviewSql = `(document.processing_status IN ('NEEDS_REVIEW', 'NEEDS_TYPE_CONFIRMATION')
   OR ${documentDecisionRequiredSql})`;
 
@@ -551,7 +538,8 @@ function documentView(row: Record<string, unknown>) {
     confidence: value(row, "classification_confidence"),
     errorCode: value(row, "error_code"),
     originalAvailable: row.original_deleted_at === null && row.deleted_at === null,
-    needsReview: row.processing_status === "NEEDS_REVIEW" || row.decision_required === true,
+    needsReview: row.processing_status === "NEEDS_REVIEW" || row.processing_status === "NEEDS_TYPE_CONFIRMATION"
+      || row.decision_required === true,
     decisionRequired: row.decision_required === true,
   };
 }
@@ -933,9 +921,8 @@ async function loadSalaryHistory(userId: string, includeEconomic = true) {
                   AND job.trigger_kind IN ('USER_REPROCESS', 'ADMIN_REPROCESS', 'PARSER_UPGRADE', 'AUTOMATIC_RECOVERY')
                   AND (job.state IN ('PENDING', 'PUBLISHED', 'RUNNING', 'RETRYABLE')
                        OR job.execution_owner IS NOT NULL)) AS reprocessing_documents,
-              (SELECT count(DISTINCT run.document_id)::integer FROM extraction_runs run
-                WHERE run.user_id = $1 AND run.promotion_outcome = 'REVIEW_REQUIRED') AS reprocessing_review_required_documents
-         FROM documents
+              count(*) FILTER (WHERE ${documentDecisionRequiredSql})::integer AS reprocessing_review_required_documents
+         FROM documents document
         WHERE user_id = $1 AND deleted_at IS NULL AND document_type = 'PAYROLL'`,
       [userId],
     ),
@@ -2658,7 +2645,7 @@ export async function registerDataRoutes(app: FastifyInstance, options: Register
                 document.deleted_at, document.declared_mime_type, document.detected_mime_type,
                 document.size_bytes, document.page_count, document.security_status,
                 document.classification_status, document.retention_policy, document.processed_at,
-                document.unsupported_feedback,
+                document.unsupported_feedback, ${documentDecisionRequiredSql} AS decision_required,
                 item.error_code, projection.payroll_period, projection.settlement_type,
                 COALESCE(employer.name, projection.corrected_employer_name,
                          projection.extracted_employer_name) AS employer_name

@@ -472,6 +472,7 @@ test("upload privado crea un único documento y un único intent durable", async
     cleanupLegacyExactDuplicate,
     discardExactDuplicate,
     failJob,
+    finishClassification,
     persistExtraction,
     reconcileDatabaseState,
     setDocumentStage,
@@ -481,6 +482,11 @@ test("upload privado crea un único documento y un único intent durable", async
     cleanupLegacyExactDuplicate: () => Promise<number>;
     discardExactDuplicate: (job: IntegrationJobRow, checksum: string) => Promise<boolean>;
     failJob: (job: IntegrationJobRow, error: unknown) => Promise<void>;
+    finishClassification: (
+      job: IntegrationJobRow,
+      classification: { confidence: number; decision: "NEEDS_CONFIRMATION"; documentType: "UNKNOWN"; signals: string[] },
+      source: "PDF_TEXT", computeMs: number,
+    ) => Promise<void>;
     persistExtraction: (
       job: IntegrationJobRow,
       classification: {
@@ -2881,12 +2887,45 @@ test("upload privado crea un único documento y un único intent durable", async
     );
   }
 
-  await pool.query(
-    `UPDATE documents
-        SET processing_status = 'NEEDS_TYPE_CONFIRMATION', classification_status = 'NEEDS_CONFIRMATION'
-      WHERE id = $1`,
-    [listFixtures[1]!.id],
+  const unclassifiedId = listFixtures[1]!.id;
+  const classificationJob = await pool.query<IntegrationJobRow>(
+    `INSERT INTO processing_jobs (
+       id, user_id, document_id, stage, processing_version, idempotency_key, state,
+       attempt, lease_owner, lease_expires_at, trigger_kind, pipeline_fingerprint
+     ) VALUES ($1, $2, $3, 'DOCUMENT_PIPELINE_V2', 1, $4, 'RUNNING',
+               1, 'synthetic-worker', now() + interval '1 minute', 'INITIAL_UPLOAD', $5)
+     RETURNING *`,
+    [crypto.randomUUID(), userId, unclassifiedId, crypto.randomUUID(), currentPipelineFingerprint],
   );
+  await finishClassification(classificationJob.rows[0]!, {
+    confidence: 0.3, decision: "NEEDS_CONFIRMATION", documentType: "UNKNOWN", signals: ["synthetic"],
+  }, "PDF_TEXT", 12);
+  const classificationRun = (await pool.query(
+    "SELECT id, promotion_outcome FROM extraction_runs WHERE user_id = $1 AND document_id = $2",
+    [userId, unclassifiedId],
+  )).rows[0]!;
+  assert.equal(classificationRun.promotion_outcome, "NOT_EVALUATED");
+  // Historical first reads used REVIEW_REQUIRED for a type question. They must
+  // still be listed for type confirmation, never as replacements for payroll data.
+  await pool.query("UPDATE extraction_runs SET promotion_outcome = 'REVIEW_REQUIRED' WHERE id = $1", [classificationRun.id]);
+  const typeQuestion = await app.inject({
+    remoteAddress: featureRemoteAddress,
+    method: "GET", url: `/api/v1/documents/${unclassifiedId}`, headers: { cookie: cookieA },
+  });
+  assert.equal(typeQuestion.statusCode, 200, typeQuestion.body);
+  const typeDetail = typeQuestion.json().data;
+  assert.equal(typeDetail.errorCode, "DOCUMENT_LOW_CONFIDENCE");
+  assert.equal(typeDetail.processingStatus, "NEEDS_TYPE_CONFIRMATION");
+  assert.equal(typeDetail.needsReview, true);
+  assert.equal(typeDetail.decisionRequired, false);
+  assert.equal(typeDetail.analysis.activeRunId, null);
+  assert.equal(typeDetail.analysis.currentRun.decisionRequired, false);
+  const typeReviews = await app.inject({
+    remoteAddress: featureRemoteAddress,
+    method: "GET", url: "/api/v1/documents?statusGroup=REVIEW", headers: { cookie: cookieA },
+  });
+  assert.equal(typeReviews.statusCode, 200, typeReviews.body);
+  assert.equal(typeReviews.json().data.items.find((item: { id: string }) => item.id === unclassifiedId)?.decisionRequired, false);
   const rejectUnsupported = await app.inject({
     method: "POST",
     url: `/api/v1/documents/${listFixtures[1]!.id}/type-confirmation`,
@@ -2894,6 +2933,12 @@ test("upload privado crea un único documento y un único intent durable", async
     payload: { documentType: "UNSUPPORTED" },
   });
   assert.equal(rejectUnsupported.statusCode, 201, rejectUnsupported.body);
+  const afterRejection = await app.inject({
+    remoteAddress: featureRemoteAddress,
+    method: "GET", url: "/api/v1/documents?statusGroup=REVIEW", headers: { cookie: cookieA },
+  });
+  assert.equal(afterRejection.statusCode, 200, afterRejection.body);
+  assert.equal(afterRejection.json().data.items.some((item: { id: string }) => item.id === unclassifiedId), false);
   assert.deepEqual(
     (await pool.query(
       `SELECT document.retention_policy,

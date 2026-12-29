@@ -324,12 +324,15 @@ export function DocumentReview({
   const countryStale = countryDraft !== null && (countryDraft.runId !== currentRunId || countryDraft.expected !== (detail.countryCode ?? null));
   const missing = detail.extractedFields.filter((field) => field.source === 'MANUAL_REQUIRED' && !savedValue(field));
   const analysis = detail.analysis;
+  const confirmType = detail.processingStatus === 'NEEDS_TYPE_CONFIRMATION';
+  const unsupported = detail.documentType === 'UNSUPPORTED' || detail.processingStatus === 'REJECTED_UNSUPPORTED';
+  const classificationOnly = confirmType || unsupported;
   const countryIssue = analysis?.issues.some((issue) => issue.code.startsWith('COUNTRY_') && issue.severity !== 'INFO') ?? false;
   const countryInherited = detail.countrySource === 'EMPLOYMENT_CONFIRMED' && Boolean(detail.countryCode);
   const countryActionRequired = !countryInherited || countryIssue;
-  const analysisCopy = analysis ? analysisPresentation(analysis) : null;
+  const analysisCopy = analysis && !classificationOnly ? analysisPresentation(analysis) : null;
   const runTimeline = processingRuns.length ? processingRuns : analysis?.currentRun ? [analysis.currentRun] : [];
-  const decisionRun = runTimeline.find(runNeedsDecision);
+  const decisionRun = !classificationOnly && currentRunId ? runTimeline.find(runNeedsDecision) : undefined;
   const decisionPreview = decisionRun ? runPreviews[decisionRun.id] : undefined;
   const decisionCompatibleCount = decisionRun ? runCompatiblePromotionCounts[decisionRun.id] ?? 1 : 1;
   const decisionChangedFields = decisionPreview?.fields.filter((field) => field.change !== 'UNCHANGED') ?? [];
@@ -465,7 +468,6 @@ export function DocumentReview({
     && ['COMPLETED', 'NEEDS_REVIEW', 'NEEDS_TYPE_CONFIRMATION', 'REJECTED_UNSUPPORTED', 'QUARANTINED', 'FAILED_PERMANENT', 'CANCELLED'].includes(detail.processingStatus);
   const canEdit = ['COMPLETED', 'NEEDS_REVIEW'].includes(detail.processingStatus) && currentRunId !== null;
   const originalViewable = detail.originalAvailable && detail.securityStatus === 'CLEAN';
-  const unsupported = detail.documentType === 'UNSUPPORTED' || detail.processingStatus === 'REJECTED_UNSUPPORTED';
   const visibleFilename = privacyEnabled ? 'Documento privado' : filename(detail);
   const unsupportedReason = detail.errorCode === 'DOCUMENT_UNSUPPORTED'
     ? 'Salarivo detectó que este PDF no parece ser un recibo de sueldo, aguinaldo ni otro documento salarial compatible.'
@@ -505,7 +507,7 @@ export function DocumentReview({
 
           <aside id="review-data-panel" tabIndex={-1} className={`${styles.dataPane}${mobileTab === 'document' ? ` ${styles.mobileHidden}` : ''}`} aria-label="Datos extraídos">
             {error && <p className={styles.error} role="alert">{error}</p>}
-            <div className={styles.summary}><span>{documentStatusLabel(detail.processingStatus)}</span><p>{unsupported ? 'El documento quedó separado del historial salarial.' : detail.errorCode ? 'El procesamiento terminó con un error controlado.' : detail.lastReprocessError ? 'El último reprocesamiento no pudo completarse; conservamos la versión anterior.' : missing.length ? `Falta completar: ${missing.map((field) => labels[field.fieldPath] ?? field.fieldPath).join(', ')}.` : settlement?.totalsBalance === false ? 'Bruto menos descuentos no coincide con neto.' : settlement?.componentsBalance === false ? 'Remunerativo más no remunerativo no coincide con el bruto.' : settlement?.deductionsMatchTotal === false ? 'El desglose no coincide con el total.' : 'Los cambios humanos quedan versionados y no se reemplazan en silencio.'}</p></div>
+            <div className={styles.summary}><span>{documentStatusLabel(detail.processingStatus)}</span><p>{confirmType ? 'Confirmá el tipo para continuar con la lectura.' : unsupported ? 'El documento quedó separado del historial salarial.' : detail.errorCode ? 'El procesamiento terminó con un error controlado.' : detail.lastReprocessError ? 'El último reprocesamiento no pudo completarse; conservamos la versión anterior.' : missing.length ? `Falta completar: ${missing.map((field) => labels[field.fieldPath] ?? field.fieldPath).join(', ')}.` : settlement?.totalsBalance === false ? 'Bruto menos descuentos no coincide con neto.' : settlement?.componentsBalance === false ? 'Remunerativo más no remunerativo no coincide con el bruto.' : settlement?.deductionsMatchTotal === false ? 'El desglose no coincide con el total.' : 'Los cambios humanos quedan versionados y no se reemplazan en silencio.'}</p></div>
 
             {decisionNotice && <div className={styles.success} role="status"><p>{decisionNotice}</p><div className={styles.runActions}>{pendingReviewCount > 0 ? <button type="button" disabled={busy} onClick={(event) => { if (confirmDiscard()) onReviewPending(event.currentTarget); }}>Revisar siguiente pendiente</button> : <button type="button" disabled={busy} onClick={close}>Volver a documentos</button>}</div></div>}
             {decisionRun && <section ref={decisionReviewRef} tabIndex={-1} className={`${styles.analysis} ${styles.decision}`} aria-labelledby="reading-improvement-title" aria-live="polite" aria-busy={runsLoading}>
@@ -560,7 +562,7 @@ export function DocumentReview({
               {(analysis.reprocess.available || analysis.reprocess.retryAvailable) && <button type="button" disabled={busy || dirty || analysis.reprocess.inProgress} onClick={() => void run(() => onReprocess(analysis.reprocess.retryAvailable === true))}>{busy ? 'Iniciando…' : analysis.reprocess.retryAvailable ? 'Reintentar análisis' : 'Buscar mejora'}</button>}
             </section>}
 
-            <details className={`${styles.section} ${styles.countrySection}`} open={countryActionRequired && (Boolean(countryNotice) || !detail.countryCode || countryIssue)}>
+            {!classificationOnly && <details className={`${styles.section} ${styles.countrySection}`} open={countryActionRequired && (Boolean(countryNotice) || !detail.countryCode || countryIssue)}>
               <summary>País del documento · {detail.countryCode ? countryName(detail.countryCode) : 'Sin confirmar'}{!countryActionRequired ? ' · Heredado del empleo confirmado' : ''}</summary>
               {!countryActionRequired ? <p>Se usa automáticamente en este recibo.</p> : <>
                 <p>{detail.countrySource === 'USER_CONFIRMED' ? 'Confirmado por vos' : detail.countrySource === 'EMPLOYMENT_CONFIRMED' ? 'Heredado del empleo confirmado' : 'País detectado o pendiente de revisión'}{detail.countrySnapshotAt ? ` · ${timestampLabel(detail.countrySnapshotAt)}` : ''}.</p>
@@ -584,14 +586,14 @@ export function DocumentReview({
                   <div className={styles.editActions}><button type="submit" disabled={busy || !canEdit || countryStale || correctionsDirty || feedbackDirty || analysis?.reprocess.inProgress}>{busy ? 'Confirmando…' : 'Confirmar país'}</button>{countryDraft && <button type="button" disabled={busy} onClick={() => { setCountryDraft(null); setCountryReset((value) => value + 1); setCountryNotice(''); }}>Cancelar país</button>}</div>
                 </form>
               </>}
-            </details>
+            </details>}
 
-            {detail.processingStatus === 'NEEDS_TYPE_CONFIRMATION' && <section className={styles.callout}><h3>¿Es un recibo de sueldo?</h3><p>La clasificación automática no fue concluyente.</p><div><button type="button" disabled={busy} onClick={() => void run(() => onConfirmType('PAYROLL'))}>Sí, continuar</button><button type="button" disabled={busy} onClick={() => void run(() => onConfirmType('UNSUPPORTED'))}>No corresponde</button></div></section>}
+            {confirmType && <section className={styles.callout}><h3>¿Es un recibo de sueldo?</h3><p>También podés confirmar recibos de aguinaldo, bonos y otras liquidaciones salariales. Si elegís «No corresponde», se eliminará el PDF original.</p><div><button type="button" disabled={busy} onClick={() => void run(() => onConfirmType('PAYROLL'))}>Sí, continuar</button><button type="button" disabled={busy} onClick={() => void run(() => onConfirmType('UNSUPPORTED'))}>No corresponde</button></div></section>}
             {unsupported && <section className={styles.callout}><h3>Tipo de documento no soportado</h3><p>{unsupportedReason} El PDF original se elimina automáticamente; conservamos esta ficha mínima.</p><form className={styles.feedback} onSubmit={(event) => { event.preventDefault(); void run(async () => setFeedbackDraft(await onSaveUnsupportedFeedback(feedbackDraft) ?? '')); }}><label htmlFor="unsupported-feedback">¿Qué tipo de archivo es y por qué te serviría?</label><textarea id="unsupported-feedback" maxLength={500} value={feedbackDraft} onChange={(event) => setFeedbackDraft(event.target.value)} placeholder="Ej.: certificado laboral; me serviría para completar fechas del empleo." /><small>No incluyas salarios, DNI/CUIL ni otros datos personales.</small><button type="submit" disabled={busy || !feedbackDirty}>{busy ? 'Guardando…' : detail.unsupportedFeedback ? 'Actualizar feedback' : 'Enviar feedback'}</button></form></section>}
 
             {detail.settlement && <section className={styles.section}><p>Liquidación extraída</p><h3>{periodLabel(detail.settlement.payrollPeriod)} · {settlementTypeLabel(detail.settlement.settlementType)}</h3><dl className={styles.settlementOverview}><div><dt>Sueldo básico</dt><dd><MoneyValue value={detail.settlement.basicAmount} currency={detail.settlement.currencyCode} /></dd></div><div><dt>Bruto</dt><dd><MoneyValue value={detail.settlement.grossAmount} currency={detail.settlement.currencyCode} /></dd></div><div><dt>Remunerativo</dt><dd><MoneyValue value={detail.settlement.remunerativeAmount} currency={detail.settlement.currencyCode} /></dd></div><div><dt>No remunerativo</dt><dd><MoneyValue value={detail.settlement.nonRemunerativeAmount} currency={detail.settlement.currencyCode} /></dd></div><div><dt>Neto</dt><dd><MoneyValue value={detail.settlement.netAmount} currency={detail.settlement.currencyCode} /></dd></div><div><dt>Descuentos / créditos</dt><dd><MoneyValue value={detail.settlement.deductionsAmount} currency={detail.settlement.currencyCode} creditAware /></dd></div>{detail.settlement.deductionsChargedAmount && <div><dt>Descuentos cobrados</dt><dd><MoneyValue value={detail.settlement.deductionsChargedAmount} currency={detail.settlement.currencyCode} /></dd></div>}{detail.settlement.reimbursementsAmount && <div><dt>Reintegros</dt><dd><MoneyValue value={detail.settlement.reimbursementsAmount} currency={detail.settlement.currencyCode} /></dd></div>}</dl></section>}
 
-            <section className={styles.section}>
+            {!classificationOnly && <section className={styles.section}>
               <div className={styles.sectionHead}><div><p>Extracción</p><h3>Campos detectados</h3></div>{!editing ? <button type="button" disabled={busy || !canEdit} onClick={() => { setEditingRunId(currentRunId); setEditing(true); }}>Editar</button> : <span>Modo edición</span>}</div>
               {privacyEnabled && <p className={styles.privacyNotice} role="status">Los importes y porcentajes salariales están ocultos y su edición permanece bloqueada. El PDF original también queda oculto hasta que decidas mostrarlo tras la advertencia.</p>}
               <div className={styles.fields}>{detail.extractedFields.map((field) => {
@@ -617,10 +619,10 @@ export function DocumentReview({
                   {(field.rawValue || field.correction) && (editing || field.correction) && <details><summary>Comparar con dato detectado</summary>{field.rawValue && <p>Texto fuente: <SensitiveValue value={field.rawValue} mask={monetary ? `${currencyCode} ${MONEY_MASK}` : salaryPercentage ? PERCENTAGE_MASK : 'Dato oculto'} /></p>}{field.correction && <><small>Interpretado: {monetary || salaryPercentage ? <SensitiveValue value={field.interpretedValue} missing="No disponible" mask={monetary ? `${currencyCode} ${MONEY_MASK}` : PERCENTAGE_MASK} /> : field.interpretedValue ?? 'No disponible'}</small><small>Corrección v{field.correction.version} · {timestampLabel(field.correction.correctedAt)}</small></>}</details>}
                 </article>;
               })}</div>
-              {!detail.extractedFields.length && <p className={styles.privacyNotice}>{unsupported ? 'Este tipo de documento no genera datos salariales.' : ['COMPLETED', 'NEEDS_REVIEW'].includes(detail.processingStatus) ? 'No hay campos detectados. Revisá el estado del análisis para continuar.' : 'Todavía no hay campos disponibles. El estado del análisis indica el próximo paso.'}</p>}
+              {!detail.extractedFields.length && <p className={styles.privacyNotice}>{['COMPLETED', 'NEEDS_REVIEW'].includes(detail.processingStatus) ? 'No hay campos detectados. Revisá el estado del análisis para continuar.' : 'Todavía no hay campos disponibles. El estado del análisis indica el próximo paso.'}</p>}
               {editingStale && <p className={styles.error} role="alert">El documento fue reprocesado durante la edición. Cancelá y revisá la nueva extracción antes de volver a guardar.</p>}
               {editing && <div className={styles.editActions}><button type="button" disabled={busy || editingStale || !editingRunId || !correctionsDirty || privacyBlocksSave || changes.some(({ value }) => !value.trim())} onClick={() => { if (!editingRunId || editingStale || privacyBlocksSave) return; void run(async () => { await onSave(changes, editingRunId); setDrafts({}); setEditingRunId(null); setEditing(false); }); }}>{busy ? 'Guardando…' : `Guardar ${changes.length || ''} cambio${changes.length === 1 ? '' : 's'}`}</button><button type="button" disabled={busy} onClick={() => { setDrafts({}); setEditingRunId(null); setEditing(false); }}>Cancelar</button></div>}
-            </section>
+            </section>}
 
             {detail.lineItems.length > 0 && <section className={styles.section}><p>Detalle</p><h3>Conceptos detectados</h3><ul className={styles.lineItems}>{detail.lineItems.map((item) => <li id={`line-item-${item.id}`} tabIndex={-1} key={item.id} className={selectedLineItemId === item.id ? styles.selectedField : undefined}><SensitiveValue value={item.rawDescription} mask="Concepto salarial" /><strong><MoneyValue value={item.amount} currency={item.currencyCode} creditAware /></strong>{item.itemType === 'EARNING' && <small>Clasificación automática: {earningLabels[item.normalizedConceptCode ?? ''] ?? 'Concepto sin clasificar'} · {remunerationColumnLabel(item.sourceField)}.</small>}{terminationReview.filter((issue) => issue.lineItemIds.includes(item.id)).map((issue, index) => <small key={`${issue.code}-${index}`}>{issue.explanation}</small>)}{item.sourcePage && <button type="button" onClick={() => { pendingMobileFocus.current = 'document'; setPage(item.sourcePage!); setSelectedEvidenceId(undefined); setMobileTab('document'); }}>Ver fuente · pág. {item.sourcePage}</button>}</li>)}</ul></section>}
 

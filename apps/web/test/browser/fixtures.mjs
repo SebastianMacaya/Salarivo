@@ -141,6 +141,21 @@ function installFixture(data, options) {
       return ok(candidates.find((comparison) => comparison && ['employmentContext', 'currencyCode', 'fromPeriod', 'toPeriod'].every((key) => comparison[key] === url.searchParams.get(key))) ?? null);
     }
     if (path === '/documents') {
+      if (state.orphanReceipt) {
+        const orphan = { ...data.documents[0], employerName: null, payrollPeriod: null, settlementType: null,
+          employmentId: state.linked?.employmentId || null, processingStatus: 'NEEDS_REVIEW', needsReview: true,
+          displayFilename: 'Recibo sin período', originalFilename: 'pendiente.pdf' };
+        const associated = data.documents[1];
+        const items = [orphan, associated].filter(item => {
+          const scope = url.searchParams.get('employmentContext');
+          if (scope && item.employmentId !== scope) return false;
+          if (url.searchParams.get('employmentId') === 'unassociated' && item.employmentId) return false;
+          if (url.searchParams.get('statusGroup') === 'REVIEW' && !item.needsReview) return false;
+          return true;
+        });
+        state.documentQuery = Object.fromEntries(url.searchParams);
+        return ok({ items, total: items.length, pendingReview: items.filter(item => item.needsReview).length, nextCursor: null });
+      }
       const items = state.empty ? [] : data.documents.map((document) => ({ ...document, needsReview: Boolean(readingPending(document.id)), decisionRequired: Boolean(readingPending(document.id)) })).filter((document) => !state.readingImprovement || url.searchParams.get('statusGroup') !== 'REVIEW' || document.needsReview);
       return ok({ items: items.slice(0, Number(url.searchParams.get('limit')) || 20), nextCursor: null, pendingReview: state.empty ? 0 : readingIds.filter(readingPending).length, total: items.length });
     }
@@ -164,6 +179,10 @@ function installFixture(data, options) {
       state.documentCountry = { countryCode: body.countryCode, countrySource: 'USER_CONFIRMED', countryConfidence: 'HIGH', countrySnapshotAt: data.now };
       return ok(state.documentCountry);
     }
+    if (state.orphanReceipt && path === '/documents/employment' && method === 'PATCH') {
+      state.linked = JSON.parse(init.body);
+      return ok({});
+    }
     if (/^\/documents\/[^/]+$/.test(path)) {
       const current = { ...data.detail, ...state.documentCountry, id: path.split('/')[2], decisionRequired: Boolean(readingPending(path.split('/')[2])) };
       return ok(state.documentIssues ? { ...current, analysis: { ...current.analysis, issues: state.documentIssues } } : current);
@@ -174,7 +193,10 @@ function installFixture(data, options) {
     if (path === '/imports' && method === 'POST') { const body = JSON.parse(init.body); batch = { id: 'synthetic-batch', status: 'ACTIVE', items: body.items.map((item, index) => ({ ...item, id: `synthetic-item-${index}`, status: 'PENDING_UPLOAD' })), progress: { total: body.items.length, resolved: 0, percentage: 0 }, totals: { PENDING_UPLOAD: body.items.length } }; return ok(batch); }
     if (path === '/upload-sessions') return ok({ id: 'synthetic-upload', url: `${location.origin}/__qa__/upload`, method: 'PUT', fields: {}, headers: {} });
     if (path === '/upload-sessions/synthetic-upload/complete') { batch.status = 'COMPLETED'; batch.items.forEach((item) => { item.status = 'COMPLETED'; }); batch.progress = { total: batch.items.length, resolved: batch.items.length, percentage: 100 }; batch.totals = { COMPLETED: batch.items.length }; return ok({}); }
-    if (path.startsWith('/imports/synthetic-batch')) return ok(batch);
+    if (path.startsWith('/imports/synthetic-batch')) {
+      if (state.duplicateUpload && batch.status === 'COMPLETED') return ok({ ...batch, items: [], totals: { DUPLICATE: 1 } });
+      return ok(batch);
+    }
     if (path === '/admin/overview') return ok(data.overview);
     if (path === '/admin/users') return ok(page([data.adminUser]));
     if (/^\/admin\/users\/[^/]+$/.test(path)) return ok({ user: data.adminUser, employments: [{ ...data.employment, employerName: data.adminEmployer.name }], recentDocuments: [data.adminDocument] });

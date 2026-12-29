@@ -8,6 +8,7 @@ export type DocumentLocation = {
 
 export type OwnerLocation = {
   currencyCode?: string;
+  documentScope?: 'account' | 'unassociated';
   documentType?: 'PAYROLL' | 'UNSUPPORTED' | 'ALL';
   employmentContext?: string;
   employmentId?: string;
@@ -49,6 +50,7 @@ const ownerTabs = ['summary', 'evolution', 'purchasing-power', 'annual', 'concep
 const ownerPerspectives = ['nominal', 'historical-usd', 'purchasing-power'] as const;
 const ownerRanges = ['6', '12', '24', '60', 'all'] as const;
 const ownerDocumentTypes = ['PAYROLL', 'UNSUPPORTED', 'ALL'] as const;
+const documentScopes = ['account', 'unassociated'] as const;
 const ownerStatuses = ['ALL', 'READY', 'REVIEW', 'PROCESSING', 'ERROR'] as const;
 const year = /^(?:20\d{2}|all)$/;
 const period = /^20\d{2}-(?:0[1-9]|1[0-2])$/;
@@ -172,6 +174,7 @@ export function readOwnerLocation(search: string): OwnerLocation {
   const selectedYear = params.get('year');
   const selectedPeriod = params.get('period');
   const documentType = params.get('documentType');
+  const documentScope = params.get('documentScope');
   const settlementType = params.get('settlementType');
   const status = params.get('status');
 
@@ -185,6 +188,7 @@ export function readOwnerLocation(search: string): OwnerLocation {
   if (selectedYear && year.test(selectedYear)) location.year = selectedYear;
   if (selectedPeriod && period.test(selectedPeriod)) location.period = selectedPeriod;
   if (listed(ownerDocumentTypes, documentType)) location.documentType = documentType;
+  if (location.section === 'history' && location.tab === 'documents' && listed(documentScopes, documentScope)) location.documentScope = documentScope;
   if (settlementType && safeToken.test(settlementType)) location.settlementType = settlementType;
   if (listed(ownerStatuses, status)) location.status = status;
   return location;
@@ -202,6 +206,7 @@ function locationSearch(owner: OwnerLocation, documentLocation: DocumentLocation
   if (owner.year && year.test(owner.year)) params.set('year', owner.year);
   if (owner.period && period.test(owner.period)) params.set('period', owner.period);
   if (listed(ownerDocumentTypes, owner.documentType ?? null)) params.set('documentType', owner.documentType!);
+  if (owner.section === 'history' && owner.tab === 'documents' && listed(documentScopes, owner.documentScope ?? null)) params.set('documentScope', owner.documentScope!);
   if (owner.settlementType && safeToken.test(owner.settlementType)) params.set('settlementType', owner.settlementType);
   if (listed(ownerStatuses, owner.status ?? null)) params.set('status', owner.status!);
   if (documentLocation && uuid.test(documentLocation.documentId)) {

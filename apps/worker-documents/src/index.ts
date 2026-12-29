@@ -2062,7 +2062,7 @@ async function scheduleRetentionDeletion(
   );
 }
 
-async function finishClassification(
+export async function finishClassification(
   job: JobRow,
   classification: Classification,
   source: FieldSource,
@@ -2100,7 +2100,9 @@ async function finishClassification(
       `UPDATE extraction_runs
           SET status = 'REVIEW_REQUIRED', finished_at = now(), confidence = $4,
               compute_ms = $5, ocr_provider = $6, ocr_version = $7,
-              ocr_language = $8, promotion_outcome = 'REVIEW_REQUIRED',
+              ocr_language = $8,
+              promotion_outcome = CASE WHEN base_extraction_run_id IS NULL
+                THEN 'NOT_EVALUATED' ELSE 'REJECTED_REGRESSION' END,
               comparison_summary = $9::jsonb
         WHERE id = $1 AND user_id = $2 AND document_id = $3 AND status = 'PROCESSING'`,
       [runId, job.user_id, job.document_id, classification.confidence, computeMs,

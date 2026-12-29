@@ -475,6 +475,25 @@ export async function enqueueReprocessingBatch(
   }
 }
 
+// Older classification-only runs also used REVIEW_REQUIRED. Without an active
+// baseline and an actual comparison there is nothing for the owner to promote.
+export const processingRunDecisionRequiredSql = (run: "review_run" | "run") => `(
+  document.active_extraction_run_id IS NOT NULL
+  AND ${run}.id <> document.active_extraction_run_id
+  AND ${run}.base_extraction_run_id = document.active_extraction_run_id
+  AND ${run}.status IN ('COMPLETED', 'COMPLETED_WITH_WARNINGS', 'REVIEW_REQUIRED')
+  AND ${run}.promotion_outcome = 'REVIEW_REQUIRED'
+  AND ${run}.comparison_summary ->> 'comparison' = 'REVIEW_REQUIRED'
+  AND ${run}.pipeline_fingerprint = '${currentPipelineFingerprint}'
+)`;
+
+export const documentDecisionRequiredSql = `EXISTS (
+  SELECT 1 FROM extraction_runs review_run
+   WHERE review_run.user_id = document.user_id
+     AND review_run.document_id = document.id
+     AND ${processingRunDecisionRequiredSql("review_run")}
+)`;
+
 export async function loadProcessingAnalysis(client: PoolClient, userId: string, documentId: string) {
   const runs = await client.query(
     `SELECT run.id, run.processing_version, run.status, run.trigger_kind,
@@ -494,12 +513,7 @@ export async function loadProcessingAnalysis(client: PoolClient, userId: string,
                       OR active_job.execution_owner IS NOT NULL)
             ) AS has_active_job,
             (run.id = document.active_extraction_run_id) AS active,
-            (run.id IS DISTINCT FROM document.active_extraction_run_id
-              AND run.status IN ('COMPLETED', 'COMPLETED_WITH_WARNINGS', 'REVIEW_REQUIRED')
-              AND run.promotion_outcome = 'REVIEW_REQUIRED'
-              AND run.pipeline_fingerprint = $3
-              AND run.base_extraction_run_id IS NOT DISTINCT FROM document.active_extraction_run_id
-            ) AS decision_required
+            ${processingRunDecisionRequiredSql("run")} AS decision_required
        FROM documents document
        LEFT JOIN LATERAL (
          SELECT current.* FROM extraction_runs current
@@ -507,7 +521,7 @@ export async function loadProcessingAnalysis(client: PoolClient, userId: string,
           ORDER BY current.processing_version DESC, current.id DESC LIMIT 1
        ) run ON true
       WHERE document.id = $1 AND document.user_id = $2 AND document.deleted_at IS NULL`,
-    [documentId, userId, currentPipelineFingerprint],
+    [documentId, userId],
   );
   const issues = await client.query(
     `SELECT issue.id, issue.code, issue.severity, issue.recoverable,
@@ -1117,8 +1131,9 @@ export async function promoteProcessingRun(
   }
   if (input.requireReviewCandidate === true && (
     run.rows[0].promotion_outcome !== "REVIEW_REQUIRED"
-    || (input.decision === "PROMOTE"
-      && String(run.rows[0].base_extraction_run_id) !== String(input.expectedActiveRunId))
+    || activeRunId === null
+    || run.rows[0].base_extraction_run_id !== activeRunId
+    || run.rows[0].comparison !== "REVIEW_REQUIRED"
     || run.rows[0].pipeline_fingerprint !== currentPipelineFingerprint
   )) {
     throw new ApiError(409, "RUN_NOT_REVIEW_CANDIDATE", "Ese análisis no está esperando una decisión sobre el resultado activo.");
@@ -1187,9 +1202,6 @@ export async function promoteProcessingRun(
   }
   if (run.rows[0].has_settlement !== true) {
     throw new ApiError(409, "RUN_NOT_PROMOTABLE", "Ese análisis no contiene una liquidación estructurada para activar.");
-  }
-  if (input.requireReviewCandidate === true && run.rows[0].comparison !== "REVIEW_REQUIRED") {
-    throw new ApiError(409, "RUN_NOT_REVIEW_CANDIDATE", "Ese análisis no contiene una comparación pendiente de decisión.");
   }
   let employmentAssociationRemoved = false;
   const employmentId = document.rows[0].employment_id === null ? null : String(document.rows[0].employment_id);
@@ -1403,7 +1415,7 @@ export async function loadProcessingHealth(
               )::integer AS warning_documents,
               count(*) FILTER (WHERE current_run.status = 'FAILED')::integer AS failed_documents,
               count(*) FILTER (WHERE document.processing_status = 'NEEDS_REVIEW'
-                                OR current_run.promotion_outcome = 'REVIEW_REQUIRED')::integer AS review_required_documents,
+                                OR ${documentDecisionRequiredSql})::integer AS review_required_documents,
               count(*) FILTER (WHERE ${candidatePredicate})::integer AS candidate_documents,
               count(*) FILTER (WHERE EXISTS (
                 SELECT 1 FROM processing_jobs job
@@ -1417,7 +1429,7 @@ export async function loadProcessingHealth(
            ON active_run.id = document.active_extraction_run_id
           AND active_run.user_id = document.user_id AND active_run.document_id = document.id
          LEFT JOIN LATERAL (
-           SELECT run.status, run.promotion_outcome
+           SELECT run.status
              FROM extraction_runs run
             WHERE run.user_id = document.user_id AND run.document_id = document.id
             ORDER BY run.processing_version DESC, run.id DESC LIMIT 1
