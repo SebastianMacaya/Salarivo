@@ -84,7 +84,7 @@ Cache externas, valuaciones económicas materializadas, shares e índices de bú
 
 La UI distingue claramente “eliminar original” de “eliminar documento y datos”.
 
-El recibo puede estar vinculado a un ingreso registrado de forma independiente. Borrar solo el original conserva esa relación. Al eliminar el registro documental, la clave externa de la [migración 034](../../packages/database/migrations/034_personal_finance.sql) limpia el vínculo en todas las versiones financieras y conserva el ingreso y sus pagos. Anular un movimiento o revertir un pago conserva el historial para su revisión. El borrado de la fila de usuario elimina por cascada el libro y sus versiones. Ver [prueba de integración](../../apps/api/test/integration/finance.integration.ts).
+El recibo puede estar vinculado a un ingreso registrado de forma independiente. Borrar solo el original conserva esa relación. Al eliminar el registro documental, la clave externa de la [migración 034](../../packages/database/migrations/034_personal_finance.sql) limpia el vínculo en todas las versiones financieras y conserva el ingreso y sus pagos. Anular un movimiento, liberar una reserva, revisar un ajuste o revertir un pago conserva el historial para su revisión. El borrado de la fila de usuario elimina por cascada el libro y sus versiones. Ver [prueba de integración](../../apps/api/test/integration/finance.integration.ts).
 
 ## Eliminar cuenta
 

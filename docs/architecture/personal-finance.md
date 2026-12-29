@@ -15,9 +15,31 @@ La migración 034 crea `finance_books`, `finance_changes` y `finance_records`. L
 
 ## Cálculos y fuentes
 
-El paquete compartido `@salarivo/finance` opera con centavos enteros y cadenas decimales. El saldo de una cuenta parte del último corte aplicable y considera únicamente movimientos de caja posteriores sin conciliar. Una transferencia propia afecta las dos cuentas. Para analizar el consumo se usan las líneas del resumen. Para calcular compromisos se usa el saldo pendiente del resumen y se agregan por separado las compras aún sin liquidar. El presupuesto sólo reserva la diferencia pendiente de consumir.
+El [motor compartido](../../packages/finance/src/engine.ts) usa centavos enteros y cadenas decimales. Calcula ARS y USD por separado. Los registros anteriores conservan sus valores y las cuentas activas sin tipo siguen participando del disponible.
 
-La proyección distingue importes desconocidos, referencias, estimaciones y datos confirmados. El período presupuestario puede diferir del mes de vencimiento. Los indicadores de categoría, moneda y tarjeta se calculan sobre la misma cuenta. Las reglas se guardan de forma explícita y las sugerencias se resuelven en ese conjunto de datos.
+### Disponible y proyección
+
+Los activos suman saldos conocidos de cuentas activas. El dinero líquido incluye las cuentas elegidas. Para sumar una inversión hacen falta liquidez inmediata e inclusión explícita. Si hay un tope de retiro informado, se toma como máximo ese importe. El vencimiento de una inversión por sí solo no acredita fondos.
+
+**Disponible hoy = dinero líquido − compromisos aplicables − reserva adicional de presupuestos.** El período de hoy sigue la fecha de Buenos Aires y el calendario configurado. Se consideran los saldos pendientes del período, pagos anteriores que siguen abiertos, vencimientos hasta hoy y dinero explícitamente reservado para períodos posteriores. Las compras importadas antiguas sin resumen ni reserva activa quedan fuera del disponible y de los avisos de vencimiento. Un importe desconocido sigue pendiente de confirmar, incluso si hay una referencia o una reserva. El motor señala que el resultado es parcial cuando faltan saldos incluidos o hay compromisos sin confirmar.
+
+La proyección usa el período elegido, que puede diferir del mes de vencimiento. Suma entradas previstas y descuenta compromisos y presupuestos del período. Puede usar un período base fijo. Los meses futuros son independientes salvo que se elija arrastrar el saldo. Ningún ingreso previsto aumenta la caja de hoy. El próximo cobro toma primero la fecha de un sueldo pendiente y, en su defecto, el calendario configurado por la persona.
+
+### Reservas, tarjetas y presupuestos
+
+Una reserva es parte del movimiento que se va a pagar. Una reserva independiente se registra como gasto con `reservationOnly` y solo cuenta como consumo por la parte pagada. Su liberación conserva los pagos anteriores y elimina el compromiso restante. Liberar una reserva vinculada a una deuda conserva la deuda. En el período aplicable se descuenta el mayor entre el saldo pendiente y la reserva aún activa. Un pago parcial reduce ambos. Al completar un pago por otro importe, la web conserva el importe anterior, confirma el nuevo y registra el pago en una sola revisión.
+
+El consumo de tarjeta se calcula sobre las líneas. El resumen absorbe las de su ciclo y moneda, incluidas sus reservas, salvo las marcadas como pendientes de liquidación. Una reserva explícita del resumen tiene prioridad sobre las de esas líneas. Los reintegros de tarjeta confirmados antes del cierre pueden reducir los cargos de ese ciclo hasta el importe sin cubrir.
+
+Cada parte de un consumo utiliza a lo sumo un presupuesto. La reserva adicional cubre solo la diferencia positiva entre el límite y lo ya consumido o separado para ese presupuesto. Se puede excluir un presupuesto del disponible actual y conservarlo en la proyección. Las categorías y reglas se resuelven con los registros del titular.
+
+### Saldos y transferencias
+
+Cada cuenta parte del último corte aplicable y suma solo los movimientos posteriores que todavía no están reflejados. La web calcula la diferencia al ajustar el saldo. Queda registrada junto al tratamiento elegido. La [API](../../apps/api/src/finance-validation.ts) permite revisar el tratamiento y conserva cuenta, fecha, importe y diferencia. Si se vincula un pago, exige que sea de la misma cuenta, anterior o simultáneo al corte, ya reflejado y por el importe y sentido de la diferencia. Revertirlo devuelve el ajuste a revisión. Si el ajuste creó un movimiento nuevo y la reversión deja sin efecto su único pago total, la misma revisión anula también ese movimiento, salvo edición explícita. Los compromisos preexistentes vinculados siguen pendientes. Para corregir el saldo se agrega otro corte.
+
+Cada lado de una transferencia propia se evalúa contra su propio corte. La comisión se debita en origen y se registra como salida de caja. Si la persona indica cotización, la API verifica el importe de destino en centavos. El capital de una inversión parte del valor inicial informado, suma aportes por transferencia y resta el capital declarado en retiros. Sin desglose de un retiro queda indeterminado el capital restante. El resultado realizado del retiro compara el importe retirado con el capital declarado, antes de comisión. Una nueva valuación no genera un ingreso.
+
+Las estadísticas separan desembolsos de préstamos y reintegros de los ingresos ganados. Los intereses y rendimientos acreditados forman parte de esos ingresos. El efectivo reintegrado reduce el gasto al cobrarse.
 
 ## Importación y operación
 

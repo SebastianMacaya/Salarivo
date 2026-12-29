@@ -1,155 +1,23 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import {
-  addMonths, amountOf, cashStatistics, consumptionChange, financeSummary, isCardLine, loanStatus,
-  type Currency, type Movement, type MovementKind,
+  amountOf, buenosAiresDate, cents, decimal, financialPeriod, isCardLine,
+  type Currency, type Movement, type Transfer,
 } from '@salarivo/finance';
+import { incomeSources } from './finance-entry';
 import { dateLabel, money, periodLabel, timestampLabel } from './format';
-import { MoneyValue, PercentageValue, SensitiveValue, usePrivacyMode } from './privacy-mode';
-import { CategoryOptions, Empty, Progress, categoryName, currencies, kinds, statusLabels, unclassified,
+import { MoneyValue, SensitiveValue, usePrivacyMode } from './privacy-mode';
+import { CategoryOptions, Empty, categoryName, currencies, kinds, statusLabels, unclassified,
   type Filters, type Item, type Workspace } from './finance-controls';
 import styles from './finance.module.css';
 
-const byDate = (a: Item, b: Item) => (b.date ?? b.updatedAt ?? '').localeCompare(a.date ?? a.updatedAt ?? '');
-const isConsumption = (row: Movement) => row.kind === 'expense' || isCardLine(row);
-const needsCategory = (row: Movement) => !row.categoryId && !row.splits?.length && !row.cancelled && isConsumption(row);
+const isConsumption = (row: Movement) => row.kind === 'expense' || row.kind === 'refund' || isCardLine(row);
+export const needsCategory = (row: Item) => (!(row.reservationOnly || row.kind === 'refund' && !row.cardId) || row.paid !== '0.00') && !row.categoryId && !row.splits?.length && !row.cancelled && isConsumption(row);
 const sources = { manual: 'Manual', initial: 'Carga inicial', xlsx: 'Excel', pdf: 'PDF', projection: 'Proyección', receipt: 'Recibo' };
 
 export function CurrencyChoice({ value, change }: { value: Currency; change: (value: Currency) => void }) {
   return <div className={styles.switcher} role="group" aria-label="Moneda">
     {currencies.map(c => <button key={c} type="button" aria-pressed={c === value} onClick={() => change(c)}>{c}</button>)}
   </div>;
-}
-
-function Balances({ workspace: { data, summary, navigate } }: { workspace: Workspace }) {
-  const { enabled: hidden } = usePrivacyMode();
-  const current = summary.period === summary.currentPeriod;
-  const info = currencies.map(currency => {
-    const totals = summary[currency];
-    const items = summary.items.filter(m => m.currency === currency && !m.cancelled);
-    const accounts = summary.accounts.filter(a => !a.archived && a.currency === currency);
-    const budgets = summary.budgets.filter(b => b.currency === currency);
-    const stats = cashStatistics(data, summary, currency);
-    const known = items.some(m => m.kind !== 'control') || budgets.length > 0 || stats.flows.length > 0 || (current && totals.balance !== null);
-    return { currency, totals, items, accounts, budgets, stats, known };
-  });
-  const partial = info.some(i => i.known && i.totals.partial);
-  const compact = (value: string | null) => value === null ? '—' : hidden ? '••••••' : money(value, '').trim();
-  const line = (label: string, field: 'balance'|'projected'|'income'|'paid'|'pending'|'reserve'|'expected', className?: string) =>
-    <div className={className}><span>{label}</span>{info.map(({ currency, totals, known }) => {
-      const value = known || field === 'balance' ? totals[field] : null;
-      return <strong key={currency} className={!hidden && value?.startsWith('-') ? styles.loss : ''}>{compact(value)}</strong>;
-    })}</div>;
-  return <section className={styles.tile} aria-label="Saldos y proyección">
-    <div className={styles.overview}>
-      <div><span>En cuenta</span><span>ARS</span><span>USD</span></div>
-      {line('Saldo real', 'balance', styles.major)}
-      {line('Ingresos', 'income')}
-      {line('Pagos', 'paid')}
-      {info.some(i => i.totals.expected !== '0.00') && line('Por cobrar', 'expected')}
-      {line('Pendiente', 'pending')}
-      {info.some(i => i.totals.reserve !== '0.00') && line('Reserva', 'reserve')}
-      {line('Proyección', 'projected', styles.major)}
-      <p>{partial ? 'Estimación parcial · hay datos por confirmar' : current ? 'Después de los compromisos incluidos' : 'Proyección del período seleccionado'}</p>
-    </div>
-    <details className={styles.extra}>
-      <summary>Cómo se calculó</summary>
-      {info.map(({currency, items, accounts, budgets, totals, stats}) => <div key={currency} className={styles.note}>
-        <strong>{currency} · {periodLabel(summary.period)}</strong>
-        <button className={styles.line} onClick={() => navigate('accounts')}>Saldo real hoy<MoneyValue currency={currency} value={totals.balance} /></button>
-        {accounts.map(a => <small key={a.id}>Corte <SensitiveValue value={data.accounts.find(x => x.id === a.id)?.label} /> · {timestampLabel(a.at)} · <MoneyValue currency={currency} value={a.amount} /></small>)}
-        <div className={styles.line}>Base para proyectar<MoneyValue currency={currency} value={totals.opening} /></div>
-        <small>{current ? 'Los pagos y cobros ya están reflejados en el saldo real.' : summary.period > summary.currentPeriod && data.settings[0]?.carry
-          ? 'Con arrastre de las proyecciones previas.' : 'Sin arrastre del saldo actual.'}</small>
-        {items.map(m => <button type="button" className={styles.line} key={m.id} onClick={() => navigate('movements', { ids: [m.id] })}>
-          <span><SensitiveValue value={m.label} /><small>{m.reason ?? (m.certainty === 'confirmed' ? 'Confirmado' : m.amount === null ? 'Por confirmar' : 'Estimado')} · {timestampLabel(m.updatedAt)}</small></span>
-          <MoneyValue value={m.included ? m.projected : m.amount} currency={currency} /></button>)}
-        {budgets.map(b => <div className={styles.line} key={b.id}>Reserva · <SensitiveValue value={b.label} /><MoneyValue currency={currency} value={b.reserve} /></div>)}
-        <button type="button" className={styles.line} onClick={() => navigate('movements', { currency, status: 'estimated' })}>Estimados en pendientes<MoneyValue currency={currency} value={totals.estimated} /></button>
-        {!!totals.unknown && <small>Importes por confirmar · {totals.unknown}</small>}
-        {stats.committedPercent && <div className={styles.line}>Ingreso comprometido<PercentageValue value={stats.committedPercent} /></div>}
-        <small>El porcentaje compara pagos, compromisos y reservas con ingresos acreditados y previstos.</small>
-      </div>)}
-      <button className="text-button" onClick={() => navigate('plan')}>Ver proyecciones y presupuestos</button>
-    </details>
-  </section>;
-}
-
-function Spending({ workspace: { data, summary, navigate, period } }: { workspace: Workspace }) {
-  const [currency, setCurrency] = useState<Currency>('ARS');
-  const totals = summary[currency];
-  const previous = useMemo(() => financeSummary(data, addMonths(period, -1)), [data, period]);
-  const changes = consumptionChange(summary, previous, currency);
-  const rows = summary.items.filter(m => !m.cancelled && isConsumption(m) && m.currency === currency && m.certainty === 'confirmed');
-  const { enabled: hidden } = usePrivacyMode();
-  return <section className="panel">
-    <div className="panel-heading"><h2>¿En qué gastaste?</h2><CurrencyChoice value={currency} change={setCurrency} /></div>
-    <p className={styles.hint}>Consumos confirmados menos reintegros. Los pagos de resúmenes no se vuelven a sumar.</p>
-    {!totals.categories.length ? <Empty>Sin consumos confirmados en esta moneda.</Empty> : <>
-      <div className={styles.line}>Consumo neto<strong><MoneyValue value={totals.consumption} currency={currency} /></strong></div>
-      {totals.categories.map(c => {
-        const delta = changes?.find(d => d.categoryId === c.categoryId)?.delta;
-        const ids = rows.filter(m => m.splits?.length ? m.splits.some(s => s.categoryId === c.categoryId) : (m.categoryId ?? null) === c.categoryId).map(m => m.id);
-        return <button type="button" className={styles.bar} key={c.categoryId ?? 'other'} onClick={() => navigate('movements', { currency, ids })}>
-          <span className={styles.line}><strong><SensitiveValue value={categoryName(data, c.categoryId)} /></strong>
-            <MoneyValue currency={currency} value={c.amount} /></span>
-          <Progress percent={c.percent} />
-          <span className={styles.line}><small>{ids.length} mov. · <PercentageValue value={c.percent} /></small>
-            {!hidden && delta && <small>{!delta.startsWith('-') ? '+' : ''}{money(delta, currency)} vs. mes anterior</small>}</span>
-        </button>;
-      })}
-      {changes === null && <small>Sin comparación mensual por falta de información comparable.</small>}
-    </>}
-    <button className="text-button" onClick={() => navigate('plan')}>Evolución mensual →</button>
-  </section>;
-}
-
-export function Overview(workspace: Workspace) {
-  const { summary, data, navigate, open } = workspace;
-  const { enabled: hidden } = usePrivacyMode();
-  const latest = Object.values(data).flatMap(rows => Array.isArray(rows) ? rows.map(r => 'updatedAt' in r ? r.updatedAt ?? '' : '') : []).sort().at(-1);
-  const active = summary.items.filter(m => !m.cancelled);
-  const pending = active.filter(m => (m.status === 'pending' || m.status === 'partial')
-    && !(m.kind === 'payoff' && m.excluded) && m.reason !== 'Préstamo cancelado' && m.reason !== 'Préstamo archivado');
-  const due = pending.filter(m => m.due && !isCardLine(m)).sort((a,b) => a.due!.localeCompare(b.due!));
-  const tasks: [string, Item[]][] = [
-    ['Sin clasificar', active.filter(needsCategory)],
-    ['Importes por confirmar', pending.filter(m => m.certainty !== 'confirmed')],
-    ['Ingresos sin recibo', active.filter(m => m.kind === 'income' && !m.documentId && m.status === 'paid')],
-    ['Controles por conciliar', active.filter(m => m.kind === 'control' && !m.reconciled)],
-    ['Vencidos', pending.filter(m => m.overdue)],
-  ];
-  return <>
-    {!data.accounts.length && !hidden && <section className={styles.note}>
-      <strong>Empezá con tu saldo real</strong><p>Registrá cuánto tenés y la fecha de corte. Los cobros y pagos anteriores ya quedan contemplados.</p>
-      <small>Tus saldos, movimientos y reglas son privados y se guardan en tu cuenta. Usá el ícono del ojo para ocultar los importes en pantalla.</small>
-      <div className={styles.actions}><button className="button primary" onClick={() => open({ type: 'account' })}>Agregar cuenta</button>
-        <button className="text-button" onClick={() => navigate('settings')}>Configuración inicial</button></div>
-    </section>}
-    <div className={styles.grid}>
-      <Balances workspace={workspace} />
-      <Spending workspace={workspace} />
-    </div>
-    <div className={styles.line}><small>{latest ? 'Actualizado ' + timestampLabel(latest) : periodLabel(summary.period)}</small>
-      {!!data.movements.length && <button type="button" className="text-button" onClick={() => navigate('movements', { status: 'unclassified' })}>
-        {summary.ARS.unclassified + summary.USD.unclassified} sin clasificar</button>}</div>
-    <div className={styles.grid}>
-        <section className="panel"><div className="panel-heading"><h2>Próximos vencimientos</h2></div>
-          {!due.length && <Empty>No hay vencimientos cargados para este período.</Empty>}
-          {due.slice(0, 6).map(m => <button key={m.id} className={styles.listButton} onClick={() => navigate('movements', { ids: [m.id] })}>
-            <span><SensitiveValue value={m.label} /><small className={m.overdue ? styles.negative : ''}>{m.overdue ? 'Venció ' : ''}{dateLabel(m.due)} · {m.reason ?? kinds[m.kind]}</small></span>
-            <MoneyValue value={m.remaining} currency={m.currency} /></button>)}
-          {!!due.length && <button className="text-button" onClick={() => navigate('movements', { ids: due.map(row => row.id) })}>Ver todos los vencimientos</button>}
-        </section>
-        <section className="panel"><div className="panel-heading"><h2>Para revisar</h2></div>
-          {tasks.every(([, rows]) => !rows.length) && <Empty>No hay tareas detectadas en este período.</Empty>}
-          {tasks.map(([name, rows]) => rows.length > 0 && <button key={name} className={styles.listButton} onClick={() => navigate('movements', { ids: rows.map(r => r.id) })}>{name}<strong>{rows.length} →</strong></button>)}
-          {data.loans.some(l => !l.archived && l.payoffStatus && ['planned','requested','quoted'].includes(l.payoffStatus)
-            && !loanStatus(data, l, summary.asOf).closed)
-            && <button className="text-button" onClick={() => navigate('loans')}>Revisar cancelaciones anticipadas</button>}
-          <button className="text-button" onClick={() => navigate('import')}>Revisar Excel o resumen PDF</button>
-        </section>
-    </div>
-  </>;
 }
 
 function MovementDetail({ item, workspace }: { item: Item; workspace: Workspace }) {
@@ -161,17 +29,26 @@ function MovementDetail({ item, workspace }: { item: Item; workspace: Workspace 
       <small>{item.source ? sources[item.source] : 'Manual'} {item.sourceRow} · {timestampLabel(item.updatedAt)}
         {item.reconciled && ' · Conciliado'}{item.documentId && ' · Recibo vinculado'}</small>
       {item.evidence?.map(e => <small key={e.sourceId + e.sourceRow}>{sources[e.source]} · {e.sourceRow}</small>)}
+      {item.incomeType && <small>{incomeSources[item.incomeType]}</small>}
+      {item.reserved && item.status === 'paid' && <div className={styles.note}>
+        <div className={styles.line}>Reservaste <MoneyValue value={item.reserved} currency={item.currency} /></div>
+        <div className={styles.line}>Pagaste <MoneyValue value={item.paid} currency={item.currency} /></div>
+        <div className={styles.line}>Diferencia con lo reservado <MoneyValue value={decimal(cents(item.paid) - cents(item.reserved))} currency={item.currency} /></div>
+      </div>}
       {item.date && <small>Operación · {dateLabel(item.date)}</small>}
       {item.referenceDate && <small>Referencia · {dateLabel(item.referenceDate)}</small>}
       {item.dueMonth && !item.due && <small>Vencimiento · {periodLabel(item.dueMonth)}</small>}
       {item.cardId && <small>Tarjeta · <SensitiveValue value={data.cards.find(c => c.id === item.cardId)?.label} /></small>}
       {item.splits?.map(part => <div className={styles.line} key={part.categoryId}><SensitiveValue value={categoryName(data, part.categoryId)} /><MoneyValue currency={item.currency} value={part.amount} /></div>)}
+      {item.tags?.length && <SensitiveValue value={item.tags.join(' · ')} />}
+      {item.voucher && <SensitiveValue value={item.voucher} />}
       {item.notes && <SensitiveValue value={item.notes} />}
       <small>{item.reason ?? 'Incluido en la proyección'} · <MoneyValue value={item.projected} currency={item.currency} /></small>
       {payments.map(p => <div key={p.id} className={styles.note}>
         <div className={styles.line}><span>{p.reversed ? 'Revertido' : item.kind === 'income' ? 'Cobrado' : 'Pagado'} · {timestampLabel(p.at)}</span>
           <MoneyValue currency={item.currency} value={p.amount} /></div>
         <small><SensitiveValue value={data.accounts.find(a => a.id === p.accountId)?.label} /> {p.debit && <MoneyValue currency="ARS" value={p.debit} />}
+          {p.method && <> · <SensitiveValue value={p.method} /></>}
           {p.reflected && ' · Ya reflejado'}{p.groupId && ' · Pago agrupado'}</small>
         {!hidden && !p.reversed && <div className={styles.actions}>
           <button className="text-button" onClick={() => open({ type: 'payment', items: [item], payment: p })}>Corregir</button>
@@ -184,6 +61,56 @@ function MovementDetail({ item, workspace }: { item: Item; workspace: Workspace 
 const statusMatches = (row: Item, status?: string) => !status || (status === 'unclassified' ? needsCategory(row) :
   status === 'overdue' ? row.overdue : status === 'estimated' ? row.certainty !== 'confirmed' : row.status === status);
 
+function ReviewQueue({ workspace, ids, finish }: {workspace:Workspace; ids:string[]; finish:()=>void}) {
+  const {data, open, save} = workspace;
+  const [index, setIndex] = useState(0);
+  const [query, setQuery] = useState('');
+  const current = data.movements.find(m => m.id === ids[index]);
+  const categories = data.categories.filter(c => !c.archived && categoryName(data,c.id).toLowerCase().includes(query.toLowerCase().trim()));
+  const go = (i:number) => { setIndex(i); setQuery(''); };
+  async function assign(m:Movement, categoryId: string) {
+    const scope = data.budgets.find(b => b.id === m.budgetId)?.categoryId;
+    if (await save({movements:[{...m,categoryId,budgetId:scope && scope !== categoryId ? undefined : m.budgetId}]})) go(index+1);
+  }
+  return <section className={'panel ' + styles.stack} aria-label="Revisar categorías">
+    <div className={styles.line}><h2>{current ? 'Clasificar · ' + (index+1) + ' de ' + ids.length : 'Fin de la revisión'}</h2>
+      <button className="text-button" onClick={finish}>{current ? 'Terminar más tarde' : 'Ver movimientos'}</button></div>
+    {current ? <>
+      <div className={styles.note}><div className={styles.line}><strong>{current.label}</strong><MoneyValue value={current.amount} currency={current.currency} /></div>
+        <small>{current.date ? dateLabel(current.date) : periodLabel(current.period)} · {current.splits?.length ? 'Varias categorías' : categoryName(data,current.categoryId)}</small></div>
+      {!current.splits?.length && !current.cancelled && <>
+        <input type="search" aria-label="Buscar una categoría" value={query} placeholder="Buscar una categoría" onChange={e => setQuery(e.target.value)} />
+        <div className={styles.actions}>{categories.slice(0,10).map(c => <button key={c.id} className="button secondary" onClick={() => void assign(current,c.id)}>{categoryName(data,c.id)}</button>)}</div>
+      </>}
+      <div className={styles.actions}>
+        <button className="text-button" onClick={() => open({type:'classify',items:[current]})}>Más categorías o crear una</button>
+        <button className="text-button" onClick={() => open({type:'entry',kind:current.kind,item:current})}>Editar</button>
+      </div>
+    </> : <p>Podés volver a los que omitiste cuando quieras.</p>}
+    <div className={styles.line}>
+      <button disabled={!index} className="button secondary" onClick={() => go(index-1)}>Anterior</button>
+      {current && <button className="button secondary" onClick={() => go(index+1)}>{!current.categoryId && !current.splits?.length ? 'Omitir' : 'Siguiente'}</button>}
+    </div>
+  </section>;
+}
+
+function TransferRow({workspace:{data,open},row}: {workspace:Workspace;row:Transfer}) {
+  const { enabled: hidden } = usePrivacyMode();
+  const from = data.accounts.find(a => a.id === row.fromId)!;
+  const to = data.accounts.find(a => a.id === row.toId)!;
+  return <article className={styles.movement}>
+    <div className={styles.flex}>
+      <div className={styles.line}><strong>{row.reversed ? 'Transferencia revertida' : from.type === 'investment' ? 'Retiro de inversión' : to.type === 'investment' ? 'Aporte a inversión' : 'Transferencia propia'}</strong>
+        <MoneyValue currency={from.currency} value={row.amount} /></div>
+      <small><SensitiveValue value={from.label} /> → <SensitiveValue value={to.label} /> · Recibiste <MoneyValue currency={to.currency} value={row.received} /></small>
+      {row.fee && <small>Comisión <MoneyValue currency={from.currency} value={row.fee} /></small>}
+      {!hidden && !row.reversed && <button className="text-button" onClick={() => open({type:'reverse', transfer:row})}>Revertir transferencia</button>}
+    </div>
+  </article>;
+}
+
+type LedgerRow = { day: string; entry:Item; accounts:string } | {day:string; transfer:Transfer};
+
 export function Movements(workspace: Workspace & { filters: Filters; onUploadReceipt: () => void }) {
   const { data, filters, summary, open, navigate, onUploadReceipt } = workspace;
   const { enabled: hidden } = usePrivacyMode();
@@ -192,26 +119,61 @@ export function Movements(workspace: Workspace & { filters: Filters; onUploadRec
   const [currency, setCurrency] = useState(filters.currency ?? '');
   const [category, setCategory] = useState(filters.categoryId ?? '');
   const [status, setStatus] = useState(filters.status ?? '');
-  const [kind, setKind] = useState(filters.kind ?? '');
+  const [kind, setKind] = useState<string>(filters.kind ?? '');
   const [card, setCard] = useState(filters.cardId ?? '');
+  const [account, setAccount] = useState(filters.accountId ?? '');
+  const [all, setAll] = useState(!!filters.allPeriods);
+  const [review, setReview] = useState<string[] | undefined>(() => filters.review ? summary.items.filter(needsCategory).map(m => m.id) : undefined);
   const [selected, setSelected] = useState<string[]>([]);
   const [page, setPage] = useState(1);
   const ids = useMemo(() => filters.ids && new Set(filters.ids), [filters]);
-  const rows = summary.items.filter(m => (!ids || ids.has(m.id)) && (!currency || m.currency === currency)
-    && (!kind || m.kind === kind) && (!card || m.cardId === card) && statusMatches(m, status)
-    && (!category || m.categoryId === category || m.splits?.some(s => s.categoryId === category))
-    && (!date || m.date === date || m.due === date)
-    && (hidden || !query || [m.label, m.group, m.merchant, m.amount, money(m.amount, m.currency), m.date, m.due]
-      .some(v => v?.toLocaleLowerCase('es-AR').includes(query.trim().toLocaleLowerCase('es-AR'))))).sort(byDate);
+  const search = (values:(string|undefined|null)[]) => hidden || !query || values.some(v =>
+    v?.toLocaleLowerCase('es-AR').includes(query.trim().toLocaleLowerCase('es-AR')));
+  const payments = new Map<string,typeof data.payments>();
+  for (const p of data.payments) {
+    if (p.reversed || (filters.cash && financialPeriod(buenosAiresDate(p.at), data.settings) !== summary.period)) continue;
+    const group = payments.get(p.movementId) ?? [];
+    group.push(p); payments.set(p.movementId,group);
+  }
+  const rows:LedgerRow[] = [];
+  const accounts = new Map(data.accounts.map(a => [a.id,a]));
+  for (const m of all || filters.cash ? summary.allItems : summary.items) {
+    const paid = payments.get(m.id) ?? [];
+    const accountIds = [...new Set([m.accountId,m.reserveAccountId,...paid.map(p => p.accountId)].filter(Boolean))];
+    const names = accountIds.map(key => accounts.get(key!)?.label).filter(Boolean).join(' · ');
+    const paidDate = paid.length ? buenosAiresDate(paid.map(p => p.at).sort().at(-1)!) : '';
+    const day = (filters.cash ? paidDate : m.date) || paidDate || m.due || '';
+    if ((!ids || ids.has(m.id)) && (!currency || m.currency === currency || (filters.cash && paid.some(p => accounts.get(p.accountId)?.currency === currency)))
+      && (!filters.cash || paid.length) && (!account || accountIds.includes(account))
+      && (!kind || m.kind === kind) && (!card || m.cardId === card) && statusMatches(m,status)
+      && (!category || m.categoryId === category || m.splits?.some(s => s.categoryId === category))
+      && (!date || day === date || m.due === date || paid.some(p => buenosAiresDate(p.at) === date))
+      && search([m.label,m.group,m.merchant,m.amount,money(m.amount,m.currency),m.date,m.due,names,...m.tags ?? []]))
+      rows.push({day,entry:m,accounts:names});
+  }
+  if ((!ids || filters.cash) && (!kind || kind === 'transfer') && !card && !category && (!status || ['paid','cancelled'].includes(status))) {
+    for (const t of data.transfers) {
+      const day = buenosAiresDate(t.at);
+      const from = accounts.get(t.fromId), to = accounts.get(t.toId);
+      if (!from || !to || (!all && financialPeriod(day,data.settings) !== summary.period) || (date && day !== date)
+        || (account && account !== t.fromId && account !== t.toId) || (currency && from.currency !== currency && to.currency !== currency)
+        || (status && (status === 'cancelled') !== !!t.reversed) || !search(['Transferencia',from.label,to.label,t.amount,t.received,money(t.amount,from.currency)])) continue;
+      rows.push({day,transfer:t});
+    }
+  }
+  rows.sort((a,b) => b.day.localeCompare(a.day));
+  const movements = rows.flatMap(row => 'entry' in row ? [row.entry] : []);
+  const uncategorized = movements.filter(needsCategory);
   const perPage = 20;
   const pages = Math.max(1, Math.ceil(rows.length / perPage));
   const current = Math.min(page, pages);
   const subset = rows.slice((current - 1) * perPage, current * perPage);
-  const selectedRows = rows.filter(row => selected.includes(row.id));
+  const selectedRows = movements.filter(row => selected.includes(row.id));
   const mayPay = selectedRows.length > 0 && selectedRows.length <= 100 && selectedRows.every(m => m.payable && m.currency === selectedRows[0].currency
-    && (m.kind === 'income') === (selectedRows[0].kind === 'income'));
+    && (['income','refund'].includes(m.kind)) === (['income','refund'].includes(selectedRows[0].kind)));
   const selectedIds = new Set(selectedRows.map(m => m.id));
   const total = amountOf(selectedRows);
+  if (review && !hidden) return <ReviewQueue ids={review} workspace={workspace} finish={() => setReview(undefined)} />;
   return <section className="panel">
     <div className="panel-heading"><h2>{rows.length} {rows.length === 1 ? 'movimiento' : 'movimientos'}</h2>
       <div className={styles.actions}>
@@ -219,20 +181,28 @@ export function Movements(workspace: Workspace & { filters: Filters; onUploadRec
         <button className="text-button" onClick={() => navigate('import')}>Importar resumen</button>
       </div>
     </div>
+    <div className={styles.line}>
+      {!hidden && !!uncategorized.length && <button className="text-button" onClick={() => setReview(uncategorized.map(m => m.id))}>Clasificar pendientes ({uncategorized.length})</button>}
+      <button className="text-button" onClick={() => navigate('categories')}>Categorías y reglas</button>
+      {(ids || filters.cash || filters.allPeriods) && <button className="text-button" onClick={() => navigate('movements')}>Quitar selección y filtros</button>}
+    </div>
     {!hidden && <input type="search" aria-label="Buscar movimiento" placeholder="Buscar comercio o importe" value={query} onChange={e => { setQuery(e.target.value); setPage(1); setSelected([]); }} />}
-    <details className={styles.extra}><summary>Filtros {date || status || currency || kind || card || category || ids ? '· Activos' : ''}</summary>
+    <details className={styles.extra}><summary>Filtros {date || status || currency || kind || card || account || all || category || ids ? '· Activos' : ''}</summary>
     <div className={styles.filters} onChange={() => { setPage(1); setSelected([]); }}>
-      <label>Tipo<select value={kind} onChange={e => setKind(e.target.value as MovementKind | '')}><option value="">Todos</option>
-        {Object.entries(kinds).map(([k,v]) => <option value={k} key={k}>{v}</option>)}</select></label>
+      <label>Tipo<select value={kind} onChange={e => setKind(e.target.value)}><option value="">Todos</option>
+        {Object.entries(kinds).map(([k,v]) => <option value={k} key={k}>{v}</option>)}<option value="transfer">Transferencias</option></select></label>
       <label>Moneda<select value={currency} onChange={e => setCurrency(e.target.value)}><option value="">Todas</option>{currencies.map(c => <option key={c}>{c}</option>)}</select></label>
       <label>Estado<select value={status} onChange={e => setStatus(e.target.value)}>
         <option value="">Todos</option><option value="unclassified">{unclassified}</option><option value="overdue">Vencido</option><option value="estimated">Por confirmar</option>
         {Object.entries(statusLabels).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label>
       <label>Categoría<select value={category} onChange={e => setCategory(e.target.value)}><option value="">Todas</option><CategoryOptions data={data} /></select></label>
+      <label>Cuenta<select value={account} onChange={e => setAccount(e.target.value)}><option value="">Todas</option>
+        {data.accounts.map((a,i) => <option key={a.id} value={a.id}>{hidden ? 'Cuenta ' + (i+1) : a.label}</option>)}</select></label>
+      {!ids && !filters.cash && <label className={styles.check}><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)} />Todos los períodos</label>}
       <label>Tarjeta<select value={card} onChange={e => setCard(e.target.value)}><option value="">Todas</option>
         {data.cards.map((c,i) => <option key={c.id} value={c.id}>{hidden ? 'Tarjeta ' + (i + 1) : c.label}</option>)}</select></label>
       <label>Operación o vencimiento<input type="date" value={date} onChange={e => setDate(e.target.value)} /></label>
-      <button type="button" className="text-button" onClick={() => { setSelected([]); setPage(1); setQuery(''); setDate(''); setKind(''); setStatus(''); setCategory(''); setCurrency(''); setCard(''); navigate('movements'); }}>Ver todos</button>
+      <button type="button" className="text-button" onClick={() => { setSelected([]); setPage(1); setQuery(''); setDate(''); setKind(''); setStatus(''); setCategory(''); setCurrency(''); setCard(''); setAccount(''); setAll(false); navigate('movements'); }}>Ver todos</button>
     </div>
     </details>
     {!rows.length && <Empty>Sin coincidencias. Revisá el período y los filtros.</Empty>}
@@ -241,35 +211,48 @@ export function Movements(workspace: Workspace & { filters: Filters; onUploadRec
         && <>· Importe <MoneyValue value={total} currency={selectedRows[0].currency} /></>}</strong>
       <div className={styles.actions}>
         <button className="button secondary" disabled={selectedRows.length > 300} onClick={() => open({ type: 'classify', items: data.movements.filter(m => selectedIds.has(m.id)) })}>Clasificar selección</button>
-        {mayPay && <button className="button primary" onClick={() => open({ type: 'payment', items: selectedRows })}>{selectedRows[0].kind === 'income' ? 'Cobrar selección' : 'Pagar selección'}</button>}
+        {mayPay && <button className="button primary" onClick={() => open({ type: 'payment', items: selectedRows })}>{['income','refund'].includes(selectedRows[0].kind) ? 'Cobrar selección' : 'Pagar selección'}</button>}
         <button className="text-button" onClick={() => setSelected([])}>Limpiar selección</button>
       </div>
     </div>}
-    {subset.map(m => <article key={m.id} className={styles.movement}>
-      {!hidden && <input type="checkbox" aria-label={'Seleccionar ' + m.label} checked={selectedIds.has(m.id)}
-        onChange={e => setSelected(e.target.checked ? [...selected, m.id] : selected.filter(x => x !== m.id))} />}
-      <div className={styles.flex}>
-        <div className={styles.line}>
-          <strong><SensitiveValue value={m.label} /> {m.installment && <small>Cuota {m.installment}/{m.total}</small>}</strong>
-          <strong><MoneyValue value={m.amount} currency={m.currency} /></strong>
-        </div>
-        <small>{kinds[m.kind]} · {m.splits?.length ? 'Varias categorías' : <SensitiveValue value={categoryName(data, m.categoryId)} />}{m.group && <> · <SensitiveValue value={m.group} /></>}</small>
-        <p className={styles.line}>
-          <span className={m.overdue ? styles.negative : styles.badge}>{m.overdue ? 'Vencido' : m.kind === 'income' && m.status === 'paid' ? 'Acreditado' : statusLabels[m.status]}</span>
-          {m.due && <small>Vence {dateLabel(m.due)}</small>}
-          {m.certainty !== 'confirmed' && <span className={styles.amber}>{m.amount === null ? 'Importe desconocido' : 'Estimado'}</span>}
-        </p>
-        {m.amount === null && m.reference && <small>Referencia <MoneyValue value={m.reference} currency={m.currency} /></small>}
-        {m.status === 'partial' && <small>Resta <MoneyValue value={m.remaining} currency={m.currency} /></small>}
-        {m.unbilled && <small>Pendiente de liquidar · no incluido en el resumen</small>}
-        {m.paymentId && <small>Pago vinculado</small>}
-        <div className={styles.actions}>
-          {!hidden && <button className="text-button" onClick={() => open({ type: 'entry', kind: m.kind, item: data.movements.find(r => r.id === m.id) })}>Editar</button>}
-          {!hidden && m.payable && <button className="button compact" onClick={() => open({ type: 'payment', items: [m] })}>{m.kind === 'income' ? 'Registrar cobro' : 'Registrar pago'}</button>}
-        </div>
-        <MovementDetail item={m} workspace={workspace} />
-      </div>
-    </article>)}
+    {subset.map((row,i) => {
+      const header = !i || row.day !== subset[i-1].day ? <h3 className={styles.day}>{row.day ? dateLabel(row.day) : 'Sin fecha informada'}</h3> : null;
+      if ('transfer' in row) return <Fragment key={row.transfer.id}>{header}<TransferRow workspace={workspace} row={row.transfer} /></Fragment>;
+      const {entry:m,accounts:accountNames} = row;
+      const raw = data.movements.find(r => r.id === m.id)!;
+      return <Fragment key={m.id}>{header}
+        <article className={styles.movement}>
+          {!hidden && <input type="checkbox" aria-label={'Seleccionar ' + m.label} checked={selected.includes(m.id)}
+            onChange={e => setSelected(e.target.checked ? [...selected, m.id] : selected.filter(x => x !== m.id))} />}
+          <div className={styles.flex}>
+            <div className={styles.line}>
+              <strong><SensitiveValue value={m.label} /> {m.installment && <small>Cuota {m.installment}/{m.total}</small>}</strong>
+              <strong><MoneyValue value={m.amount} currency={m.currency} /></strong>
+            </div>
+            <small>{kinds[m.kind]}{m.merchant && m.merchant !== m.label && <> · <SensitiveValue value={m.merchant} /></>}{m.group && <> · <SensitiveValue value={m.group} /></>}{accountNames && <> · <SensitiveValue value={accountNames} /></>}</small>
+            {m.cardId && <small>Tarjeta · <SensitiveValue value={data.cards.find(c => c.id === m.cardId)?.label} /></small>}
+            {hidden ? <SensitiveValue value={categoryName(data, m.categoryId)} /> :
+              <button className="text-button" aria-label={'Cambiar categoría de ' + m.label} onClick={() => open({type:'classify', items:[raw]})}>
+                {m.splits?.length ? 'Varias categorías' : categoryName(data, m.categoryId)} ▾
+              </button>}
+            <p className={styles.line}>
+              <span className={m.overdue ? styles.negative : styles.badge}>{m.reservationOnly && m.released ? 'Reserva liberada' : m.overdue ? 'Vencido' : ['income','refund'].includes(m.kind) && m.status === 'paid' ? 'Acreditado' : statusLabels[m.status]}</span>
+              {m.due && <small>Vence {dateLabel(m.due)}</small>}
+              {m.certainty !== 'confirmed' && <span className={styles.amber}>{m.amount === null ? 'Importe desconocido' : 'Estimado'}</span>}
+            </p>
+            {m.amount === null && m.reference && <small>Referencia <MoneyValue value={m.reference} currency={m.currency} /></small>}
+            {m.status === 'partial' && <small>Resta <MoneyValue value={m.remaining} currency={m.currency} /></small>}
+            {m.unbilled && <small>Pendiente de liquidar · no incluido en el resumen</small>}
+            {m.paymentId && <small>Pago vinculado</small>}
+            <div className={styles.actions}>
+              {!hidden && <button className="text-button" onClick={() => open(m.reservationOnly && !m.released && (m.status === 'pending' || m.status === 'partial') ? {type:'reserve', item:raw} : { type: 'entry', kind: m.kind, item: raw })}>Editar</button>}
+              {!hidden && m.payable && <button className="button compact" onClick={() => open({ type: 'payment', items: [m] })}>{['income','refund'].includes(m.kind) ? 'Registrar cobro' : 'Registrar pago'}</button>}
+            </div>
+            <MovementDetail item={m} workspace={workspace} />
+          </div>
+        </article>
+      </Fragment>;
+    })}
     {pages > 1 && <div className={styles.line}>
       <button className="button secondary" disabled={current <= 1} onClick={() => setPage(current - 1)}>Anterior</button>
       <small>{current} / {pages}</small>

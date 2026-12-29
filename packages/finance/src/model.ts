@@ -4,8 +4,18 @@ export const initialRecordLimit = 1000;
 export type RecordMeta = { id: string; createdAt?: string; updatedAt?: string };
 export type Account = RecordMeta & {
   label: string; bank?: string; currency: Currency; archived?: boolean; notes?: string;
+  type?: "bank" | "wallet" | "cash" | "investment" | "other";
+  excluded?: boolean;
+  investment?: {
+    capital?: Money; maturity?: string; withdrawable?: Money;
+    liquidity?: "immediate" | "delayed" | "locked" | "excluded";
+  };
 };
-export type Balance = RecordMeta & { accountId: string; at: string; amount: Money };
+export type Balance = RecordMeta & {
+  accountId: string; at: string; amount: Money;
+  difference?: Money; treatment?: "correction" | "review" | "expense" | "income" | "linked";
+  movementId?: string; paymentId?: string;
+};
 export type Card = RecordMeta & {
   label: string; bank?: string; holder?: string; additional?: string[]; archived?: boolean;
 };
@@ -54,23 +64,33 @@ export type Movement = RecordMeta & {
   originalAmount?: Money;
   referenceDate?: string;
   recurring?: boolean;
+  accountId?: string;
+  incomeType?: "salary" | "freelance" | "third_party" | "sale" | "yield" | "interest" | "loan" | "other";
+  tags?: string[];
+  voucher?: string;
+  // A reservation shares the obligation's identity, payments and version history.
+  reserved?: Money;
+  reserveAccountId?: string;
+  reservationOnly?: boolean;
+  released?: boolean;
 };
 export type Payment = RecordMeta & {
   movementId: string; accountId: string; amount: Money; at: string;
-  reflected?: boolean; reversed?: boolean; groupId?: string; debit?: Money;
+  reflected?: boolean; reversed?: boolean; groupId?: string; debit?: Money; method?: string;
 };
 export type Transfer = RecordMeta & {
   fromId: string; toId: string; amount: Money; received: Money; at: string; reversed?: boolean;
+  fee?: Money; rate?: string; capital?: Money;
 };
 export type Loan = RecordMeta & {
   label: string; currency: Currency; bank?: string; principal: Money;
   type: "fixed" | "variable" | "uva"; total: number; paid: number;
-  lastPaid?: Money; debt?: Money; referenceDate?: string; notes?: string; archived?: boolean;
+  lastPaid?: Money; debt?: Money; interest?: Money; referenceDate?: string; notes?: string; archived?: boolean;
   payoffStatus?: "planned" | "requested" | "quoted" | "discarded";
 };
 export type Budget = RecordMeta & {
   label: string; period: string; currency: Currency; amount: Money; cardId?: string; categoryId?: string;
-  archived?: boolean;
+  archived?: boolean; excluded?: boolean;
 };
 export type Rate = RecordMeta & { label: string; buy: string; sell: string; at: string; source: string };
 export type Settings = RecordMeta & {

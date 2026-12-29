@@ -1,0 +1,140 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { emptyFinance, financeSummary, type FinanceData, type Movement } from "@salarivo/finance";
+import { applyChanges, FinanceError, parseCommand } from "../src/finance-validation.ts";
+
+const period = "2031-08", at = "2031-08-10T15:00:00.000Z", now = "2031-08-12T18:00:00.000Z";
+const account = { id: randomUUID(), label: "Caja", currency: "ARS", type: "bank" } as const;
+const foreign = { id: randomUUID(), label: "USD", currency: "USD", type: "cash" } as const;
+const opening = { id: randomUUID(), accountId: account.id, at, amount: "315.00" };
+const hold: Movement = { id: randomUUID(), kind: "expense", currency: "ARS", label: "Arreglo", period,
+  amount: "82.40", certainty: "estimated", reserved: "82.40", reservationOnly: true,
+  reserveAccountId: account.id, tags: ["Casa"], voucher: "Referencia sintética" };
+
+function submit(changes: object, previous = emptyFinance()) {
+  const data = structuredClone(previous);
+  const command = parseCommand({ requestId: randomUUID(), revision: previous.revision, changes });
+  applyChanges(data, command.changes, now);
+  data.revision++;
+  return data;
+}
+
+const summary = (data: FinanceData) => financeSummary(data, period, { asOf: now });
+const ledger = () => submit({ accounts: [account, foreign], balances: [opening], movements: [hold] });
+
+test("new references, reservation amounts and free text are checked inside the owner's book", () => {
+  for (const fields of [
+    { accountId: randomUUID() }, { accountId: foreign.id }, { reserveAccountId: randomUUID() },
+    { reserveAccountId: foreign.id }, { reserved: 12 }, { reserved: "-1" }, { reserved: "2.111" },
+    { reserved: "0" }, { incomeType: "other" }, { kind: "income" }, { tags: ["x".repeat(41)] },
+    { tags: Array(11).fill("etiqueta") }, { voucher: "x".repeat(161) }, { voucher: "\u0000" },
+  ]) assert.throws(() => submit({ movements: [{ ...hold, ...fields }] }, ledger()), FinanceError);
+  assert.throws(() => submit({ accounts: [{ ...account, investment: { capital: "1" } }] }, ledger()), FinanceError);
+  assert.throws(() => submit({ accounts: [{ ...account, type: "investment",
+    investment: { maturity: "2031-02-29", liquidity: "locked" } }] }, ledger()), FinanceError);
+});
+
+test("partial payments keep the estimate until the final amount is explicitly confirmed", () => {
+  const payment = { id: randomUUID(), accountId: account.id, movementId: hold.id, amount: "35", at: now, method: "Pago" };
+  const data = submit({ payments: [payment] }, ledger());
+  assert.equal(summary(data).ARS.reserved, "47.40");
+  assert.equal(summary(data).ARS.available, "232.60");
+  const final = { ...payment, id: randomUUID(), amount: "48" };
+  for (const amount of ["47.40", "48"]) {
+    assert.throws(() => submit({ payments: [{ ...final, amount }] }, data), FinanceError);
+  }
+  const confirmed = { ...hold, amount: "83", originalAmount: hold.amount, certainty: "confirmed" };
+  const paid = submit({ movements: [confirmed], payments: [final] }, data);
+  assert.equal(summary(paid).ARS.available, "232.00");
+  assert.equal(summary(paid).ARS.reserved, "0.00");
+  assert.equal(summary(paid).ARS.consumption, "83.00");
+  const released = submit({ movements: [{ ...hold, released: true }] }, data);
+  assert.equal(summary(released).ARS.available, "280.00");
+  assert.equal(summary(released).ARS.consumption, "35.00");
+});
+
+test("a cut can be reviewed and linked once, its immutable balance survives payment reversal", () => {
+  const review = { id: randomUUID(), accountId: account.id, at: now, amount: "232.60", difference: "-82.40", treatment: "review" };
+  const data = submit({ balances: [review] }, ledger());
+  const payment = { id: randomUUID(), movementId: hold.id, accountId: account.id, amount: "82.40", at: now, reflected: true };
+  const linked = { ...review, treatment: "linked", paymentId: payment.id, movementId: hold.id };
+  const changes = { balances: [linked], payments: [payment], movements: [{ ...hold, certainty: "confirmed" }] };
+  for (const fields of [
+    { movementId: randomUUID() }, { paymentId: randomUUID() }, { accountId: foreign.id },
+    { treatment: "income" }, { difference: "82.40" }, { amount: "240" }, { at },
+  ]) assert.throws(() => submit({ ...changes, balances: [{ ...linked, ...fields }] }, data), FinanceError);
+  assert.throws(() => submit({ ...changes, payments: [{ ...payment, reflected: false }] }, data), FinanceError);
+  const paid = submit(changes, data);
+  assert.throws(() => submit({ balances: [review] }, paid), FinanceError);
+  assert.equal(summary(paid).ARS.available, "232.60");
+  const voided = submit({ payments: [{ ...payment, reversed: true }] }, paid);
+  assert.equal(voided.balances[1]?.treatment, "review");
+  assert.equal(voided.balances[1]?.paymentId, undefined);
+  assert.equal(summary(voided).ARS.assets, "232.60");
+  assert.equal(summary(voided).ARS.reserved, "82.40");
+});
+
+test("reversing a balance adjustment cancels its generated entry before reclassification", () => {
+  const base = submit({ accounts: [account], balances: [opening] });
+  for (const [kind, amount, difference] of [["expense", "295", "-20"], ["income", "335", "20"]]) {
+    const cut = { id: randomUUID(), accountId: account.id, at: now, amount, difference, treatment: kind };
+    function record(data: FinanceData) {
+      const movement = { id: randomUUID(), label: "Ajuste", period, currency: "ARS", kind,
+        accountId: account.id, amount: "20", certainty: "confirmed" };
+      const payment = { id: randomUUID(), accountId: account.id, movementId: movement.id, at: now, amount: "20", reflected: true };
+      return submit({ movements: [movement], payments: [payment],
+        balances: [{ ...cut, movementId: movement.id, paymentId: payment.id }] }, data);
+    }
+    const original = record(base);
+    const payment = original.payments[0]!;
+    const reversal = { ...payment, reversed: true };
+    const reversed = submit({ payments: [reversal] }, original);
+    assert.equal(reversed.balances[1]?.treatment, "review");
+    assert.equal(reversed.movements[0]?.cancelled, true);
+    assert.equal(summary(reversed).ARS.available, amount + ".00");
+    assert.equal(summary(reversed).ARS.expected, "0.00");
+    assert.equal(summary(reversed).ARS.consumption, "0.00");
+    assert.deepEqual(summary(record(reversed)).ARS, summary(original).ARS);
+    const corrected = submit({ payments: [reversal, { ...payment, id: randomUUID(), method: "Débito" }] }, original);
+    assert.deepEqual(summary(corrected).ARS, summary(original).ARS);
+    const edited = { ...original.movements[0]!, amount: "30" };
+    const partial = submit({ movements: [edited] }, original);
+    assert.equal(submit({ payments: [reversal] }, partial).movements[0]?.cancelled, undefined);
+    assert.equal(submit({ payments: [reversal], movements: [original.movements[0]!] }, original).movements[0]?.cancelled, undefined);
+  }
+});
+
+test("transfer rates are checked in both directions, fees debit the source and only investments return capital", () => {
+  const fx = { id: randomUUID(), fromId: account.id, toId: foreign.id, amount: "125", rate: "12.50", received: "10",
+    fee: "1.25", at: now };
+  const exchange = submit({ transfers: [fx] }, ledger());
+  assert.equal(summary(exchange).ARS.assets, "188.75");
+  for (const fields of [{ fee: "-0.01" }, { capital: "3" }, { received: "10.01" }, { rate: "0" }, { rate: "4" }]) {
+    assert.throws(() => submit({ transfers: [{ ...fx, ...fields }] }, ledger()), FinanceError);
+  }
+  const investment = { ...foreign, type: "investment", excluded: false,
+    investment: { capital: "0", liquidity: "immediate", withdrawable: "10" } };
+  const result = submit({
+    accounts: [investment], balances: [{ id: randomUUID(), accountId: foreign.id, amount: "0", at }],
+    transfers: [{ ...fx, id: randomUUID(), fromId: foreign.id, toId: account.id,
+      amount: "5", received: "62.50", capital: "4", fee: "0" }],
+  }, exchange);
+  assert.equal(summary(result).USD.realized, "1.00");
+  assert.equal(summary(result).USD.invested, "5.00");
+  assert.equal(summary(result).ARS.income, "0.00");
+});
+
+test("a non-card reimbursement credits cash once and a loan disbursement is not earned income", () => {
+  const refund = { id: randomUUID(), label: "Reintegro", kind: "refund", amount: "8",
+    period, certainty: "confirmed", currency: "ARS", accountId: account.id };
+  const loan = { ...refund, id: randomUUID(), kind: "income", incomeType: "loan", amount: "125" };
+  const movements = [refund, loan];
+  const payments = movements.map(m => ({ id: randomUUID(), movementId: m.id, accountId: m.accountId, at: now, amount: m.amount }));
+  const data = submit({ movements, payments }, ledger());
+  assert.equal(summary(data).ARS.assets, "448.00");
+  assert.equal(summary(data).ARS.income, "0.00");
+  assert.equal(summary(data).ARS.consumption, "-8.00");
+  const card = { id: randomUUID(), label: "Tarjeta" };
+  assert.throws(() => submit({ cards: [card], movements: [{ ...refund, cardId: card.id }, loan], payments }, ledger()), FinanceError);
+});

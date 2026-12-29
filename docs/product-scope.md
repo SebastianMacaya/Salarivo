@@ -2,7 +2,7 @@
 
 ## Finanzas personales
 
-El titular puede usar [Finanzas](finanzas.md) con o sin recibos. Cada cuenta empieza sin registros financieros. Permite registrar ingresos, saldos, gastos, transferencias, resúmenes, cuotas, préstamos, presupuestos y escenarios. Las correcciones y las asociaciones entre comercios y categorías son privadas. Un recibo puede respaldar un ingreso registrado, pero su extracción por sí sola no acredita dinero.
+El titular puede usar [Finanzas](finanzas.md) con o sin recibos. Cada cuenta empieza sin registros financieros. Permite registrar ingresos, saldos, gastos, transferencias propias, inversiones manuales, resúmenes, cuotas, préstamos, presupuestos y escenarios. El disponible actual separa la liquidez de los activos totales, las reservas de los pagos y los ingresos acreditados de las proyecciones. Las correcciones y las asociaciones entre comercios y categorías son privadas. Un recibo puede respaldar un ingreso registrado, pero su extracción por sí sola no acredita dinero.
 
 El [importador financiero](architecture/personal-finance.md) lee planillas XLSX y resúmenes Visa con texto en el dispositivo. El circuito de documentos laborales sigue admitiendo únicamente los PDF salariales soportados. Las acciones de pago, transferencia y cancelación registran operaciones indicadas por el titular sin acceder al banco.
 

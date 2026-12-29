@@ -1,30 +1,30 @@
 # Guía de Finanzas de Salarivo
 
-En **Resumen** podés ver cuánto tenés hoy, qué queda por pagar y cuánto te quedaría al final del período. Tocá una categoría del gráfico para ver en qué se fue la plata.
+En **Resumen** tocá **Disponible para gastar** para ver cómo se calcula. Se parte del dinero líquido y se descuentan los compromisos de hoy, lo que separaste para más adelante y el resto de los presupuestos que elegiste reservar. Una reserva que cubre una deuda se cuenta una sola vez. Los ingresos por cobrar quedan fuera. Elegí ARS o USD para ver cada moneda por separado.
 
 **Si ya tenés un archivo inicial de Salarivo**, leé el paso 12 antes de guardar nada, incluso antes de configurar el calendario. La carga inicial es opcional y solo está disponible mientras tu cuenta no tenga registros financieros.
 
 ## 1. Entrar a Finanzas
 
-Iniciá sesión en Salarivo y elegí **Finanzas** en el menú principal. Revisá el período de arriba. Las flechas cambian de mes y el selector te permite ir directamente a otro período.
+Iniciá sesión y elegí **Finanzas** en el menú principal. En el celular entrá por **Más → Finanzas**. La barra inferior pasa a mostrar **Hoy**, **Actividad**, **Cuentas**, **Pagos** y **Análisis**. El menú de arriba a la izquierda te lleva al resto de Salarivo. En escritorio las mismas vistas se llaman **Resumen**, **Movimientos**, **Cuentas**, **Compromisos** y **Análisis**.
 
-**Desde el celular**, tocá **Más → Finanzas**. Usá el desplegable junto al período para cambiar de sección. En **Resumen** y **Movimientos** tenés a mano **+ Gasto**, **+ Ingreso**, **Saldo** y **Tarjeta**. Si están ocultos, tocá el botón del ojo **Mostrar importes**.
+**Más opciones** o el selector junto al período te permiten abrir las categorías, el importador y los ajustes. En las vistas por período usá las flechas o elegí el mes. El ojo oculta los importes. Para volver a editar, tocá **Mostrar importes**.
 
-Si empezás a mano, tocá **Agregar cuenta**. Elegí un nombre y una moneda. Podés guardar el saldo inicial y la fecha y hora en que lo consultaste. Creá una cuenta por cada saldo que quieras seguir, incluso si tenés pesos y dólares en el mismo banco.
+Si empezás a mano, tocá **Agregar cuenta**. Elegí un nombre y una moneda. Podés guardar el saldo inicial y la fecha y hora en que lo consultaste. Creá una cuenta por cada saldo que quieras seguir, incluso si tenés pesos y dólares en el mismo banco. El saldo inicial queda fuera de los ingresos. Podés omitir los pasos iniciales y volver a estas acciones cuando quieras.
 
 ## 2. Registrar un gasto
 
-1. Tocá **+ Gasto**. Escribí la descripción, el importe positivo y la moneda. Usá coma para los centavos.
-2. Revisá **Ya lo pagué**. Puede venir marcado en el período actual si tenés una cuenta disponible. Si todavía debés el importe, desmarcalo y cargá el vencimiento. Si ya pagaste, elegí la cuenta y la fecha efectiva.
-3. Elegí una categoría o dejalo **Sin clasificar**. Confirmá el período financiero y tocá **Guardar**.
+1. Tocá **+ Gasto** y escribí el importe. Podés usar coma para los centavos. La descripción es opcional.
+2. Elegí una categoría o dejalo **Sin clasificar**. Confirmá la cuenta de origen.
+3. Revisá **Ya lo pagué** y tocá **Guardar**. Si te equivocaste, usá **Deshacer** en el aviso del registro nuevo. Se conserva su historial.
 
-Si falta la liquidación, elegí **Estimado** o **Desconocido** en **Certeza del importe**. Podés dejar una referencia para proyectar mientras esperás el valor definitivo.
+Para algo pendiente elegí **Lo tengo que pagar** o **Es una estimación**. En **Más detalles** podés cambiar fechas, período o moneda, dejar una referencia escrita del comprobante y vincular una reserva existente. Si desconocés un importe, podés guardar una referencia hasta confirmarlo.
 
-Para una compra con crédito, usá **Tarjetas → + Compra** o **+ Cuotas**. Si necesitás crear la tarjeta, usá solo un alias. En una compra financiada cargá el importe de la cuota actual, su número y la cantidad total. Las siguientes quedan estimadas con ese valor. Podés corregir cada una al recibir el resumen.
+Para una compra con crédito, usá **Compromisos → Tarjetas → Agregar consumo** o **+ Cuotas**. Si necesitás crear la tarjeta, usá solo un alias. En una compra financiada cargá el importe de la cuota actual, su número y la cantidad total. Las siguientes quedan estimadas con ese valor. Podés corregir cada una al recibir el resumen.
 
 ## 3. Registrar un ingreso
 
-Tocá **+ Ingreso** e ingresá el concepto, el importe y la moneda. Si ya llegó el depósito, marcá **Ya lo cobré** y elegí cuenta y fecha de acreditación. Si el depósito está incluido en el saldo que cargaste, marcá **Ya está reflejado en el saldo que registré**.
+Tocá **+ Ingreso**, ingresá el importe y elegí de dónde viene. Indicá **Por cobrar** si todavía no llegó. Identificá los reintegros y desembolsos de préstamos para que queden fuera de las ganancias. Si ya llegó el depósito, marcá **Ya lo cobré** y elegí cuenta y fecha de acreditación. Si el depósito está incluido en el saldo que cargaste, marcá **Ya está reflejado en el saldo que registré**.
 
 Podés elegir un **Recibo de sueldo** disponible en la misma moneda. Compará bruto, neto y depósito. **Usar neto del recibo** copia el neto al formulario. Si el banco acreditó otro importe, conservá el valor real y anotá la diferencia.
 
@@ -32,15 +32,23 @@ Si el recibo llega después, usá **Movimientos → Subir recibo de sueldo**. Un
 
 ## 4. Actualizar un saldo
 
-En **Resumen → Saldo** o **Cuentas → Actualizar saldo**, elegí la cuenta, ingresá el saldo real y fijá el corte en fecha y hora de Argentina. Guardá y revisá **Historial de saldos**.
+En **Cuentas → Ajustar saldo**, ingresá lo que ves en el banco. Revisá la diferencia y elegí **Corregir solamente el saldo**, registrar un movimiento, **Vincular con un pendiente** o **Revisar más tarde**. Las alternativas dependen de la diferencia y los pendientes. Una coincidencia requiere tu confirmación. La corrección simple conserva las reservas y queda fuera de los ingresos y gastos.
 
-El último corte de cada cuenta activa es el punto de partida. Se suman los cobros y se descuentan los pagos posteriores que todavía no estén reflejados. Lo anterior al corte y lo que coincide con él ya está incluido. Un nuevo corte conserva los anteriores y una diferencia entre saldos no genera un gasto ni un ingreso.
+El último saldo de cada cuenta activa es el punto de partida. Se suman los cobros y se descuentan los pagos posteriores que todavía no estén reflejados. La fecha y hora se interpretan en Argentina. Si hay otra diferencia, cargá el saldo correcto. En el historial podés retomar los ajustes que dejaste para revisar.
 
-Para mover dinero entre tus cuentas usá **Cuentas → Transferencia propia**. Si cambia la moneda, indicá también cuánto recibiste. Cada cuenta aplica su propio corte. Las transferencias quedan fuera de los ingresos y gastos externos.
+### Transferir entre cuentas
+
+Con dos cuentas activas, elegí **Resumen → Más + → Transferir**, indicá origen, destino e importe y guardá. Para cambiar de moneda informá lo recibido o la cotización. Cada cuenta aplica su propio corte. Solo la comisión que declares cuenta como salida externa.
+
+### Registrar inversiones
+
+En **Cuentas → Agregar inversión**, cargá el valor y, si lo conocés, el capital aportado. La inversión suma a los activos. Para usarla en el disponible confirmá la liquidez inmediata y elegí incluirla. Podés limitar el importe retirable. Si el dinero ya está en otra cuenta registrada, usá **Transferir** para moverlo. Evitá volver a ingresarlo como saldo inicial.
+
+Al retirar, indicá cuánto corresponde a devolución de capital si lo conocés. Actualizar la valuación por sí solo no genera una ganancia realizada.
 
 ## 5. Importar un resumen de tarjeta
 
-1. Creá la tarjeta en **Tarjetas → + Tarjeta** si hace falta. Elegí el período al que querés asignar las filas antes de revisarlas. Cambiarlo reinicia las correcciones sin guardar.
+1. Creá la tarjeta en **Compromisos → Tarjetas → Agregar tarjeta** si hace falta. Elegí el período al que querés asignar las filas antes de revisarlas. Cambiarlo reinicia las correcciones sin guardar.
 2. Entrá en **Importar**, elegí la tarjeta y seleccioná un archivo. El navegador lee el PDF o XLSX en tu dispositivo. El original queda fuera de Salarivo.
 3. Para Excel, elegí la hoja y la fila de encabezados. Asigná la descripción y una columna de importe con su moneda, o columnas separadas para pesos y dólares. Tocá **Revisar filas**.
 4. Revisá cierre, vencimiento y **Uso de datos nuevos**. La opción inicial es **Historial sin proyectar deuda**. Para compromisos actuales elegí **Incluir en la proyección**. En las compras en cuotas revisá si corresponde proyectar las siguientes.
@@ -55,16 +63,21 @@ Elegí **un archivo por vez, de hasta 10 MB**. Se admite Visa PDF digital con te
 
 ## 6. Revisar movimientos y categorías
 
-En **Movimientos**, buscá por comercio o importe. Abrí **Filtros** para acotar por tipo, moneda, estado, categoría, tarjeta o fecha. **Ver todos** quita los filtros del período. En **Detalle y pagos** podés revisar origen, fechas, pagos y motivo de inclusión o exclusión de la proyección.
+En **Movimientos**, buscá por comercio o importe. Abrí **Filtros** para acotar por tipo, moneda, estado, categoría, cuenta, tarjeta o fecha. Elegí **Todos los períodos** para buscar también en otros meses. **Ver todos** quita los filtros del período. En **Detalle y pagos** podés revisar origen, fechas, pagos y motivo de inclusión o exclusión de la proyección.
 
+- Tocá la categoría de la fila para cambiarla, crear otra o dejarla sin clasificar. Activá una regla solo si querés sugerencias para el futuro. En **Para revisar** del resumen podés clasificar de a uno, omitir, volver atrás y retomar más tarde.
 - En **Categorías → + Categoría** creá tus propios grupos. Con **+ Regla** podés sugerir una categoría cuando una descripción contenga cierto texto. Las reglas son de tu cuenta y conservan las clasificaciones anteriores.
 - Para repartir un gasto, elegí **Editar → Dividir por categorías**. Usá categorías distintas y verificá que las partes sumen el total.
 - Para cambiar varios movimientos, marcalos y tocá **Clasificar selección**. Esto reemplaza también las divisiones previas.
 - Para quitar un registro equivocado, elegí **Editar → Anular este movimiento y conservar su historial**. Si tiene pagos, revertilos primero. En **Ajustes → Historial de cambios** podés consultar versiones anteriores del movimiento.
 
-## 7. Registrar o corregir un pago
+## 7. Reservar dinero y registrar pagos
 
-Buscá el compromiso en **Movimientos** y tocá **Registrar pago**. Para la tarjeta también podés hacerlo desde el resumen en **Tarjetas**. Ingresá lo que efectivamente pagaste, cuenta y fecha. Si el valor era estimado, confirmá primero el total definitivo. Un pago parcial deja la diferencia pendiente.
+En **Resumen → Reservar**, elegí un compromiso existente o escribí el concepto de una nueva reserva. Indicá el importe, si es estimado y, si sabés, el vencimiento y la cuenta. El dinero queda en la cuenta. Vincular la reserva a una deuda permite ver cuánto falta cubrir sin volver a descontar la misma obligación.
+
+En **Compromisos** buscá el pago y tocá **Ya lo pagué**. Revisá el monto sugerido, lo que realmente pagaste, la fecha, el medio y la cuenta. Elegí pago total o parcial, revisá la vista previa y confirmá. Si tu saldo ya incluye el pago, marcá la opción correspondiente. El pago parcial deja el resto pendiente. Si saldaste la obligación por un monto distinto al previsto, revisá la diferencia con lo reservado.
+
+**Editar reserva → Liberar reserva** vuelve a dejar libre la separación. Una deuda vinculada sigue pendiente. Podés ver los vencimientos por proximidad, incluidos los vencidos o sin fecha. El paso del tiempo por sí solo nunca marca un pago.
 
 Para pagar varios compromisos compatibles de la misma moneda, marcalos y tocá **Pagar selección**. Si pagaste un resumen en dólares desde una cuenta en pesos, registralo individualmente e indicá el débito real en ARS.
 
@@ -72,7 +85,7 @@ En **Detalle y pagos**, **Corregir** revierte el registro anterior y lo reemplaz
 
 ## 8. Actualizar una cuota UVA
 
-En **Préstamos**, buscá el préstamo y tocá **Actualizar cuota** en la próxima cuota contractual. Elegí **Confirmado**, cargá el importe informado por el banco, revisá vencimiento y período y guardá. En **Ver pagos y detalle** podés registrar el pago.
+En **Préstamos**, buscá el préstamo y tocá **Actualizar cuota** en la próxima cuota contractual. Elegí **Confirmado**, cargá el importe informado por el banco, revisá vencimiento y período y guardá. Usá **Ya lo pagué** para registrar el pago.
 
 Si falta la cuota, usá **Editar préstamo → + Cuota**. Cargá el vencimiento real aunque la presupuestes en otro período. Si solo conocés el mes o una referencia estimada, podés guardar esos datos. El subtotal de cuotas conocidas puede diferir de la deuda informada por el banco.
 
@@ -89,22 +102,24 @@ Verificá qué meses corresponden según tu contrato. La frecuencia sirve como r
 
 ## 10. Modificar un presupuesto
 
-En **Proyecciones**, elegí período y moneda. Tocá **Editar presupuesto** o **+ Presupuesto**. Definí el límite y, si corresponde, restringilo a una tarjeta o categoría. Revisá **Ver movimientos** para saber qué consumos se imputaron.
+En **Análisis → Proyecciones y presupuestos**, elegí período y moneda. Tocá **Editar presupuesto** o **+ Presupuesto**. Definí el límite y, si corresponde, restringilo a una tarjeta o categoría. Revisá **Ver movimientos** para saber qué consumos se tuvieron en cuenta.
 
-La reserva adicional es lo que falta consumir hasta el límite. Si ya lo superaste, la reserva queda en cero y aparece el exceso. Cada parte de un gasto se asigna a un solo presupuesto. La asignación manual tiene prioridad. Para cambiarla, abrí **Editar → Más datos y proyección → Presupuesto**. Las cuotas de tarjeta requieren asignación explícita.
+Usá **Separar del disponible lo que me falta gastar** si querés que se descuente hoy. El resto se calcula descontando los consumos y las reservas elegibles ya asignadas. El límite sigue contando en las proyecciones. Si ya lo superaste, la reserva queda en cero y aparece el exceso. Cada parte de un gasto se asigna a un solo presupuesto. La asignación manual tiene prioridad. Para cambiarla, abrí **Editar → Más detalles → Presupuesto**. Las cuotas de tarjeta requieren asignación explícita.
 
 ## 11. Consultar una proyección
 
-En **Resumen → Cómo se calculó** revisá la base, los movimientos incluidos, las exclusiones y las reservas. Cada moneda se calcula por separado.
+En **Análisis** tocá una categoría, un comercio o una barra para revisar los movimientos que la explican. Las comparaciones se limitan a los períodos con datos. La diferencia entre cobros y pagos registrados puede ser parcial.
+
+En **Análisis → Proyecciones y presupuestos** revisá la base, los compromisos, las exclusiones y los presupuestos. Cada moneda se calcula por separado.
 
 | Indicador | Cómo leerlo |
 | --- | --- |
-| Saldo real | Suma de las cuentas activas con saldo conocido hoy, incluso si elegiste otro mes. |
+| Activos totales | Saldos conocidos de cuentas activas e inversiones, incluso los que no podés usar hoy. |
 | Ingresos y pagos | Dinero que efectivamente entró y salió durante el período según la fecha del cobro o pago. |
 | Consumo neto | Gastos y consumos confirmados menos reintegros. El pago de la tarjeta no vuelve a sumarse como consumo. |
 | Proyección | Base más ingresos por cobrar, menos compromisos pendientes y reservas adicionales. Los estimados incluidos ya forman parte de los pendientes. |
 
-En el período actual la base es el saldo real conocido. Los períodos futuros empiezan en cero salvo que elijas arrastrar el saldo proyectado. Una **estimación parcial** puede incluir referencias, reservas o datos sin conciliar. Un importe desconocido sin referencia queda sin sumar y sigue pendiente de confirmación.
+En el período base se parte del dinero líquido conocido. Los períodos futuros empiezan en cero salvo que elijas arrastrar el saldo proyectado. Una **estimación parcial** puede incluir referencias, reservas o datos sin conciliar. Un importe desconocido sin referencia queda sin sumar y sigue pendiente de confirmación.
 
 El resumen de tarjeta cubre sus líneas de la misma tarjeta, moneda y período. Si una compra todavía no forma parte del total, marcá **Todavía no incluido en el total de la tarjeta** para proyectarla aparte. Quitá esa marca cuando la incorpores al resumen actualizado.
 
@@ -125,8 +140,8 @@ Una vez guardado el primer registro financiero, seguí con los formularios y el 
 ## 13. Mantener las finanzas al día
 
 - **Al cobrar**, revisá **Ajustes → Calendario y períodos**. Podés usar el inicio del mes o el cobro anterior, indicar el día hábil contado desde fin de mes y agregar excepciones. Verificá los feriados bancarios extraordinarios y cargá el cobro real cuando lo conozcas. Dejá vacío **Período base fijo** para que avance con el calendario.
-- **Al recibir un resumen**, conciliá compras, cuotas, reintegros y pagos. En **Resumen → Para revisar** resolvé los importes pendientes y movimientos sin clasificar. Controlá **Próximos vencimientos** en cada período donde hayas asignado compromisos.
-- **Al preparar el mes siguiente**, marcá los ingresos y gastos recurrentes en **Más datos y proyección**. En **Proyecciones → Preparar mes siguiente**, seleccioná conceptos y presupuestos. Las copias quedan sin pagos, recibos ni vencimientos. Completá las fechas y confirmá los importes a medida que los conozcas.
+- **Al recibir un resumen**, conciliá compras, cuotas, reintegros y pagos. En **Resumen → Para revisar** resolvé los importes pendientes y movimientos sin clasificar. Controlá **Próximos pagos** y abrí **Ver todos** para revisar los demás vencimientos.
+- **Al preparar el mes siguiente**, marcá los ingresos y gastos recurrentes en **Más detalles**. En **Proyecciones → Preparar mes siguiente**, seleccioná conceptos y presupuestos. Las copias quedan sin pagos, recibos ni vencimientos. Completá las fechas y confirmá los importes a medida que los conozcas.
 - **Si cambia el sueldo**, en **Ajustes → Sueldo y alquiler** podés simular aumentos sobre una base fija o acumulados sobre el resultado anterior. Elegí una base manual o el neto de un recibo. Aplicá la estimación al ingreso previsto y actualizalo al cobrar.
 - **Al cerrar el período**, compará los saldos con el banco, registrá nuevos cortes y revisá la proyección con los datos actualizados.
 

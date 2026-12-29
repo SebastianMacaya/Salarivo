@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { financeSummary, loanStatus, suggestCategory, type FinanceData, type Movement } from "@salarivo/finance";
+import { cents, decimal, financeSummary, loanStatus, suggestCategory, type FinanceData, type Movement } from "@salarivo/finance";
 import { Pool } from "pg";
 import type { LightMyRequestResponse } from "fastify";
 
@@ -306,6 +306,39 @@ test("personal finances are private, versioned, transactional and scoped to the 
       const reopened = await save({ ...discard, payments: [{ ...settled, reversed: true }] });
       assert.equal(loanStatus(reopened, reopened.loans[0]!, asOf).closed, false);
       assert.equal(financeSummary(reopened, "2021-06", { asOf }).ARS.pending, "11.10");
+    });
+
+    await t.test("reserves and reconciliation links use one private, reversible revision", async () => {
+      const hold = row({ amount: "18.40", reserved: "18.40", reserveAccountId: accountId,
+        reservationOnly: true, certainty: "estimated", tags: ["Casa"], voucher: "Referencia de prueba" });
+      read(await other.post(1, { movements: [hold] }), 400);
+      const before = summary(read(await owner.get()));
+      const held = summary(await save({ movements: [hold] }));
+      assert.equal(held.assets, before.assets);
+      assert.equal(held.reserved, "18.40");
+      const cut = { id: randomUUID(), accountId, amount: decimal(cents(before.assets!) - 1800n),
+        difference: "-18.00", treatment: "review", at: asOf };
+      const updated = summary(await save({ balances: [cut] }));
+      assert.equal(updated.reserved, "18.40");
+      const actual = { ...hold, originalAmount: hold.amount, amount: "18.00", certainty: "confirmed" };
+      const settled = { id: randomUUID(), movementId: hold.id, amount: actual.amount, accountId, at: asOf,
+        reflected: true, method: "Débito" };
+      const linked = { ...cut, treatment: "linked", movementId: hold.id, paymentId: settled.id };
+      await reject({ balances: [linked], payments: [{ ...settled, reflected: false }] });
+      await save({ movements: [actual], balances: [linked], payments: [settled] });
+      const after = summary(read(await owner.get()));
+      assert.equal(after.assets, updated.assets);
+      assert.equal(after.reserved, "0.00");
+      const reversed = await save({ payments: [{ ...settled, reversed: true }] });
+      const current = reversed.balances.find(b => b.id === cut.id)!;
+      assert.equal(current.treatment, "review");
+      assert.equal(current.paymentId, undefined);
+      assert.equal(current.movementId, undefined);
+      assert.equal(summary(reversed).assets, updated.assets);
+      const history = (await owner.get(url + "/history/" + cut.id)).json().data;
+      assert.equal(history[0].revision, reversed.revision);
+      assert.equal(history[1].paymentId, settled.id);
+      assert.deepEqual((await other.get(url + "/history/" + cut.id)).json().data, []);
     });
 
     await t.test("privacy export excludes identifiers, source fingerprints and the other owner's data", async () => {

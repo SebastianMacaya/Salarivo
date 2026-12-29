@@ -4,7 +4,7 @@ import { convertMoney } from "@salarivo/economic-data";
 import {
   addMonths, buenosAiresDate, cents, convertUsd, decimal, emptyFinance, financeSummary, financialPeriod,
   indexedAmount, installmentPlan, loanStatus, payday, salaryEstimate, scenarioAmount, statementFor,
-  suggestCategory, type FinanceData, type Loan, type Movement, type Settings,
+  cashStatistics, consumptionAmount, nextPayday, suggestCategory, type FinanceData, type Loan, type Movement, type Settings,
 } from "../src/index.ts";
 
 const month = "2032-05";
@@ -408,4 +408,248 @@ test("unknown amounts stay unresolved, rules require unambiguous personal matche
   assert.equal(view.items[0]?.remaining, null);
   assert.equal(view.items[0]?.projected, null);
   assert.equal(data.movements[0]?.categoryId, undefined);
+});
+
+test("available cash today excludes expected pay, old imports and later installments in every projection", () => {
+  const salary = movement("salary", { kind: "income", incomeType: "salary", due: "2032-05-22", amount: "98" });
+  const earlier = "2032-04";
+  const data = ledger(salary,
+    movement("late", { period: earlier, due: "2032-04-01", amount: "12.34" }),
+    movement("old", { kind: "purchase", source: "pdf", cardId: "c", period: earlier, due: "2032-04-01" }),
+    movement("history", { kind: "statement", source: "xlsx", excluded: true, cardId: "b", period: earlier }),
+    movement("unpriced", { kind: "loan", loanId: "uva", amount: null, certainty: "unknown" }),
+    movement("future", { period: next, amount: "80", reserved: "2.50" }),
+    movement("other", { period: next, currency: "USD", amount: "20" }),
+  );
+  const view = financeSummary(data, month, options);
+  assert.equal(view.allItems.length, 7);
+  assert.deepEqual(view.todayItems.map(m => m.id), ["late", "unpriced", "future"]);
+  assert.equal(view.todayItems[1]?.committed, null);
+  assert.equal(view.allItems[1]?.overdue, true);
+  assert.equal(view.allItems[2]?.historical, true);
+  assert.equal(view.allItems[2]?.overdue, false);
+  assert.equal(view.ARS.incomplete, true);
+  assert.equal(view.ARS.unconfirmed, 1);
+  assert.equal(view.ARS.available, "306.66");
+  assert.equal(view.ARS.projected, "419.50");
+  assert.equal(view.USD.available, "45.70");
+  const future = financeSummary(data, next, { ...options, opening: { ARS: "415" } });
+  assert.equal(future.ARS.projected, "335.00");
+  assert.equal(future.ARS.available, view.ARS.available);
+  assert.equal(nextPayday(data, view.today), "2032-05-22");
+  data.payments.push({ id: "p", movementId: "salary", accountId: "wallet", amount: "98", at: posted });
+  assert.equal(nextPayday(data, view.today), null);
+  data.settings.push({ id: "s", mode: "payday", holidays: [], workdays: [], paydays: ["2032-05-27"],
+    businessDays: 3, carry: false, basePeriod: next });
+  const fixed = financeSummary(data, month, options);
+  assert.equal(fixed.currentPeriod, next);
+  assert.equal(fixed.livePeriod, month);
+  assert.equal(fixed.ARS.available, "404.66");
+  assert.equal(nextPayday(data, view.today), "2032-05-27");
+  assert.equal(nextPayday(data, "2032-05-28"), payday(next, data.settings));
+});
+
+test("a standalone reserve can settle below, above or at the estimate without affecting cash twice", () => {
+  for (const total of ["93", "98", "95"]) {
+    const reserve = movement("rent", { amount: "95", reserved: "95", reservationOnly: true,
+      reserveAccountId: "wallet", certainty: "estimated" });
+    const data = ledger(reserve);
+    const view = () => financeSummary(data, month, options);
+    assert.equal(view().ARS.available, "226.50");
+    assert.equal(view().ARS.balance, "321.50");
+    assert.equal(view().ARS.consumption, "0.00");
+    assert.equal(view().ARS.unclassified, 0);
+    assert.equal(view().accounts[0]?.available, "226.50");
+    data.payments.push({ id: "p", movementId: "rent", accountId: "wallet", amount: "40", at: posted });
+    const partial = view();
+    assert.equal(partial.ARS.balance, "281.50");
+    assert.equal(partial.ARS.reserved, "55.00");
+    assert.equal(partial.ARS.available, "226.50");
+    assert.equal(partial.ARS.consumption, "40.00");
+    assert.equal(consumptionAmount(partial.items[0]!), "40.00");
+    assert.equal(partial.items[0]?.status, "partial");
+    reserve.originalAmount = "95";
+    reserve.amount = total;
+    reserve.certainty = "confirmed";
+    data.payments.push({ id: "done", movementId: "rent", accountId: "wallet",
+      amount: decimal(cents(total) - 4000n), at: posted });
+    const final = view();
+    assert.equal(final.ARS.available, decimal(32150n - cents(total)));
+    assert.equal(final.ARS.available, final.ARS.balance);
+    assert.equal(final.ARS.reserved, "0.00");
+    assert.equal(final.ARS.paid, final.ARS.consumption);
+    assert.equal(final.items[0]?.status, "paid");
+    assert.equal(final.items[0]?.originalAmount, "95");
+    data.payments[1]!.reversed = true;
+    assert.equal(view().ARS.reserved, "55.00");
+    reserve.released = true;
+    assert.equal(view().ARS.available, "281.50");
+    assert.equal(view().ARS.consumption, "40.00");
+    assert.equal(view().ARS.income, "0.00");
+  }
+});
+
+test("a budget covers a reservation once, tracks paid split portions and may be excluded today", () => {
+  const reserve = movement("repair", { amount: "40", reserved: "40", reservationOnly: true,
+    splits: [{ categoryId: "a", amount: "20" }, { categoryId: "b", amount: "20" }] });
+  const data = ledger(reserve);
+  data.budgets.push({ id: "b", label: "Home", currency: "ARS", amount: "50", period: month });
+  const view = () => financeSummary(data, month, options);
+  assert.equal(view().ARS.committed, "50.00");
+  assert.equal(view().budgets[0]?.spent, "0.00");
+  assert.equal(view().budgets[0]?.allocated, "40.00");
+  assert.equal(view().ARS.budgetReserve, "10.00");
+  data.payments.push({ id: "p", accountId: "wallet", movementId: reserve.id, at: posted, amount: "10.01" });
+  const partial = view();
+  assert.deepEqual(partial.ARS.categories.map(c => c.amount), ["5.01", "5.00"]);
+  assert.equal(partial.ARS.available, "271.50");
+  assert.equal(partial.budgets[0]?.spent, "10.01");
+  assert.equal(partial.budgets[0]?.allocated, "29.99");
+  data.budgets[0]!.excluded = true;
+  assert.equal(view().ARS.budgetReserve, "0.00");
+  assert.equal(view().ARS.available, "281.50");
+  assert.equal(view().ARS.projected, "271.50");
+  reserve.released = true;
+  assert.equal(view().ARS.available, "311.49");
+  assert.equal(view().ARS.reserve, "39.99");
+});
+
+test("a bill absorbs line reservations and credits without duplicating debt or releasing it on unreserve", () => {
+  const cardId = "card";
+  const purchase = movement("purchase", { kind: "purchase", amount: "30", reserved: "12", cardId,
+    reserveAccountId: "wallet" });
+  const data = ledger(purchase, movement("credit", { kind: "refund", amount: "5", cardId }));
+  const view = () => financeSummary(data, month, options);
+  assert.equal(view().ARS.committed, "25.00");
+  assert.equal(view().items[0]?.creditApplied, "5.00");
+  const bill = movement("bill", { kind: "statement", amount: "25", cardId });
+  data.movements.push(bill);
+  assert.equal(view().ARS.reserved, "12.00");
+  assert.equal(view().ARS.committed, "25.00");
+  assert.deepEqual(view().accounts[0]?.reservations, [{ movementId: purchase.id, amount: "12.00" }]);
+  bill.reserved = "25";
+  assert.equal(view().ARS.reserved, "25.00");
+  assert.equal(view().ARS.committed, "25.00");
+  bill.released = true;
+  assert.equal(view().ARS.reserved, "0.00");
+  assert.equal(view().ARS.committed, "25.00");
+  data.balances.push({ id: "cut", accountId: "wallet", amount: "296.50", at: posted });
+  data.payments.push({ id: "p", movementId: "bill", accountId: "wallet", at: asOf, amount: "25", reflected: true });
+  assert.equal(view().ARS.available, "296.50");
+  assert.equal(view().ARS.consumption, "25.00");
+});
+
+test("investment liquidity is opt-in, valuation changes are unrealized, and only a fee is a cash outflow", () => {
+  const data = ledger();
+  data.accounts.push({ id: "fund", label: "Fund", currency: "ARS", type: "investment",
+    investment: { capital: "60", liquidity: "locked", maturity: "2032-06-20" } });
+  data.balances.push({ id: "fund-cut", accountId: "fund", amount: "65", at: cutoff });
+  const view = () => financeSummary(data, month, options);
+  assert.equal(view().ARS.assets, "386.50");
+  assert.equal(view().ARS.liquid, "321.50");
+  const fund = data.accounts[2]!;
+  fund.investment!.liquidity = "immediate";
+  fund.investment!.withdrawable = "25";
+  assert.equal(view().ARS.liquid, "321.50");
+  fund.excluded = false;
+  assert.equal(view().ARS.liquid, "346.50");
+  data.transfers.push({ id: "to", fromId: "wallet", toId: "fund", amount: "20", received: "20",
+    at: posted, fee: "1.31" });
+  const contributed = view();
+  assert.equal(contributed.ARS.assets, "385.19");
+  assert.equal(contributed.ARS.invested, "85.00");
+  assert.equal(contributed.ARS.paid, "1.31");
+  assert.equal(contributed.ARS.consumption, "0.00");
+  assert.equal(contributed.accounts[2]?.capital, "80.00");
+  assert.equal(contributed.accounts[2]?.gain, "5.00");
+  data.balances.push({ id: "valuation", accountId: "fund", amount: "90", difference: "5", at: posted });
+  data.transfers.push({ id: "withdraw", fromId: "fund", toId: "wallet", amount: "35", received: "35",
+    at: asOf, capital: "32" });
+  const withdrawal = view();
+  assert.equal(withdrawal.ARS.realized, "3.00");
+  assert.equal(withdrawal.accounts[2]?.capital, "48.00");
+  assert.equal(withdrawal.accounts[2]?.gain, "7.00");
+  assert.equal(withdrawal.ARS.income, "0.00");
+  delete data.transfers[1]!.capital;
+  assert.equal(view().accounts[2]?.gain, null);
+  fund.excluded = true;
+  assert.equal(view().ARS.liquid, "335.19");
+  assert.equal(view().ARS.projected, "335.19");
+});
+
+test("real salary, loans, earnings, external refunds and expected deposits have distinct impacts", () => {
+  const data = ledger(
+    movement("deposit", { kind: "income", incomeType: "freelance", amount: "20" }),
+    movement("debt", { kind: "income", incomeType: "loan", amount: "30" }),
+    movement("future", { kind: "income", incomeType: "loan", amount: "40" }),
+    movement("interest", { kind: "income", incomeType: "interest", amount: "1" }),
+    movement("rebate", { kind: "refund", amount: "3.21" }),
+  );
+  const view = () => financeSummary(data, month, options);
+  assert.equal(view().ARS.available, "321.50");
+  assert.equal(view().ARS.consumption, "0.00");
+  for (const row of data.movements.filter(m => m.id !== "future")) {
+    data.payments.push({ id: "p-" + row.id, accountId: "wallet", at: posted,
+      movementId: row.id, amount: row.amount!, reflected: row.id === "deposit" });
+  }
+  const current = view();
+  assert.equal(current.ARS.income, "21.00");
+  assert.equal(current.ARS.disbursed, "30.00");
+  assert.equal(current.ARS.earnings, "1.00");
+  assert.equal(current.ARS.consumption, "-3.21");
+  assert.equal(current.ARS.available, "355.71");
+  assert.equal(current.ARS.projected, "395.71");
+  assert.equal(cashStatistics(data, current, "ARS").income, "21.00");
+});
+
+test("a lower confirmed price keeps the unspent part of its reservation separate", () => {
+  const data = ledger(movement("repair", { amount: "14.06", reserved: "33.48" }));
+  data.budgets.push({ id: "b", label: "Repairs", period: month, currency: "ARS", amount: "25.68" });
+  const result = financeSummary(data, month, options);
+  assert.equal(result.budgets[0]?.spent, "14.06");
+  assert.equal(result.budgets[0]?.allocated, "19.42");
+  assert.equal(result.budgets[0]?.excess, "0.00");
+  assert.equal(result.ARS.committed, "33.48");
+});
+
+test("unknown debt stays open even when a known portion is reserved and counts towards a budget", () => {
+  const unknown = movement("repair", { amount: null, certainty: "unknown", reserved: "35" });
+  const data = ledger(unknown);
+  data.budgets.push({ id: "b", label: "Repairs", period: month, currency: "ARS", amount: "50" });
+  const view = () => financeSummary(data, month, options);
+  const first = view();
+  assert.equal(first.items[0]?.remaining, null);
+  assert.equal(first.items[0]?.committed, "35.00");
+  assert.equal(first.ARS.unconfirmed, 1);
+  assert.equal(first.ARS.pending, "35.00");
+  assert.equal(first.budgets[0]?.allocated, "35.00");
+  assert.equal(first.ARS.committed, "50.00");
+  assert.equal(first.ARS.projected, "271.50");
+  assert.equal(first.ARS.incomplete, true);
+  unknown.reference = "60.24";
+  assert.equal(view().ARS.available, "261.26");
+  assert.equal(view().ARS.budgetReserve, "0.00");
+  unknown.released = true;
+  assert.equal(view().ARS.reserved, "0.00");
+  assert.equal(view().ARS.committed, "60.24");
+  assert.equal(view().items[0]?.status, "pending");
+});
+
+test("calendar paydays and salary forecasts cannot shift the current month or fund today's spending", () => {
+  const settings: Settings = { id: "cal", mode: "calendar", paydays: ["2032-05-21"], workdays: [],
+    holidays: [], businessDays: 3, carry: false };
+  const salary = movement("salary", { kind: "income", incomeType: "salary", date: "2032-05-15", amount: "500" });
+  const data = ledger(salary, movement("large", { amount: "350" }));
+  assert.equal(nextPayday(data, salary.date!), null);
+  data.settings.push(settings);
+  assert.equal(nextPayday(data, salary.date!), "2032-05-21");
+  const view = financeSummary(data, month, { asOf: "2032-05-21T17:00:00.000Z" });
+  assert.equal(view.livePeriod, month);
+  assert.equal(view.ARS.available, "-28.50");
+  assert.equal(view.ARS.projected, "471.50");
+  salary.date = "2032-05-25";
+  assert.equal(nextPayday(data, view.today), salary.date);
+  data.balances = [];
+  assert.equal(financeSummary(data, month, options).ARS.available, null);
+  assert.equal(financeSummary(data, month, options).ARS.incomplete, true);
 });

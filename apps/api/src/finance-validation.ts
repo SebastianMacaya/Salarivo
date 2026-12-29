@@ -1,4 +1,5 @@
 import { cents, initialRecordLimit, isCardLine, type FinanceChanges, type FinanceData, type FinanceRecords, type Movement } from "@salarivo/finance";
+import { convertMoney } from "@salarivo/economic-data";
 
 type Collection = keyof FinanceRecords;
 type Row = FinanceRecords[Collection][number];
@@ -24,6 +25,7 @@ const fields = (schema: Record<string, Validator>): Validator => (v) => isObject
   && Object.entries(schema).every(([k, test]) => test(v[k]));
 const uuid = match(/^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
 const money = match(/^(0|[1-9]\d{0,15})(\.\d{1,2})?$/);
+const signed = match(/^-?(0|[1-9]\d{0,15})(\.\d{1,2})?$/);
 const positive: Validator = (v) => money(v) && cents(String(v)) > 0n;
 const rate: Validator = (v) => match(/^(0|[1-9]\d{0,9})(\.\d{1,12})?$/)(v) && /[1-9]/.test(String(v));
 const currency = oneOf("ARS", "USD");
@@ -45,23 +47,36 @@ const ref = optional(uuid);
 const sourceId = match(/^[a-f0-9]{64}$/);
 const sourceRow = match(/^[a-zA-Z0-9_-]{1,32}$/);
 const schemas: Record<Collection, Validator> = {
-  accounts: fields({ ...meta, label, currency, bank: detail, archived: flag, notes }),
-  balances: fields({ ...meta, accountId: uuid, at, amount: match(/^-?(0|[1-9]\d{0,15})(\.\d{1,2})?$/) }),
+  accounts: fields({
+    ...meta, label, currency, bank: detail, archived: flag, notes, excluded: flag,
+    type: optional(oneOf("bank", "wallet", "cash", "investment", "other")),
+    investment: optional(fields({
+      capital: optional(money), maturity: optional(date), withdrawable: optional(money),
+      liquidity: optional(oneOf("immediate", "delayed", "locked", "excluded")),
+    })),
+  }),
+  balances: fields({
+    ...meta, accountId: uuid, at, amount: signed, difference: optional(signed), movementId: ref, paymentId: ref,
+    treatment: optional(oneOf("correction", "review", "expense", "income", "linked")),
+  }),
   cards: fields({ ...meta, label, bank: detail, holder: detail, additional: optional(list(label, 20)), archived: flag }),
   categories: fields({ ...meta, label, parentId: ref, archived: flag }),
   rules: fields({ ...meta, pattern: label, categoryId: uuid, archived: flag }),
-  budgets: fields({ ...meta, label, period, currency, amount: positive, cardId: ref, categoryId: ref, archived: flag }),
+  budgets: fields({ ...meta, label, period, currency, amount: positive, cardId: ref, categoryId: ref, archived: flag, excluded: flag }),
   loans: fields({
     ...meta, label, currency, bank: detail, principal: positive, type: oneOf("fixed","variable","uva"),
     total: integer(1, 600), paid: integer(0, 600), lastPaid: optional(positive), debt: optional(money),
-    referenceDate: optional(date), notes, archived: flag,
+    referenceDate: optional(date), notes, archived: flag, interest: optional(money),
     payoffStatus: optional(oneOf("planned","requested","quoted","discarded")),
   }),
   payments: fields({
     ...meta, movementId: uuid, accountId: uuid, amount: positive, at, reflected: flag, reversed: flag,
-    groupId: ref, debit: optional(positive),
+    groupId: ref, debit: optional(positive), method: detail,
   }),
-  transfers: fields({ ...meta, fromId: uuid, toId: uuid, amount: positive, received: positive, at, reversed: flag }),
+  transfers: fields({
+    ...meta, fromId: uuid, toId: uuid, amount: positive, received: positive, at, reversed: flag,
+    fee: optional(money), rate: optional(rate), capital: optional(money),
+  }),
   rates: fields({ ...meta, label, buy: rate, sell: rate, at, source: label }),
   settings: fields({
     ...meta, mode: oneOf("calendar", "payday"), businessDays: integer(1, 15), holidays: list(date, 366),
@@ -84,7 +99,10 @@ const schemas: Record<Collection, Validator> = {
     source: optional(oneOf("manual","xlsx","pdf","receipt","projection","initial")), sourceId: optional(sourceId),
     sourceRow: optional(sourceRow), evidence: optional(list(fields({ source: oneOf("xlsx", "pdf"), sourceId, sourceRow }), 8)),
     reconciled: flag, observed: optional(money), billed: optional(money), originalAmount: optional(positive),
-    referenceDate: optional(date), recurring: flag,
+    referenceDate: optional(date), recurring: flag, accountId: ref,
+    incomeType: optional(oneOf("salary", "freelance", "third_party", "sale", "yield", "interest", "loan", "other")),
+    tags: optional(list(text(40), 10)), voucher: detail,
+    reserved: optional(positive), reserveAccountId: ref, reservationOnly: flag, released: flag,
   }),
 };
 
@@ -118,6 +136,10 @@ function validateGraph(data: FinanceData, priorMovements: Map<string, Movement>,
   const payoffs = new Map<string, Movement>();
   const invalid = "El registro asociado no está disponible en tus finanzas.";
   check(data.settings.length <= 1);
+  for (const account of data.accounts) {
+    check(!account.investment || account.type === "investment", "Revisá el tipo de cuenta.");
+    check(account.investment?.liquidity !== "locked" || account.investment.maturity, "Indicá el vencimiento de la inversión.");
+  }
   for (const settings of data.settings) {
     check(new Set(settings.paydays.map(d => d.slice(0, 7))).size === settings.paydays.length
       && !settings.workdays.some(d => settings.holidays.includes(d)), "Revisá las excepciones del calendario.");
@@ -141,11 +163,31 @@ function validateGraph(data: FinanceData, priorMovements: Map<string, Movement>,
   for (const b of data.balances) {
     check(accounts.has(b.accountId), invalid);
     unique(keys, "balance:" + b.accountId + ":" + b.at, "Ya hay un saldo registrado para ese instante. Revisá la hora de corte.");
+    check(!b.treatment || b.difference, "Revisá la diferencia del saldo.");
+    if (b.treatment === "expense" || b.treatment === "income" || b.treatment === "linked") {
+      const movement = b.movementId && movements.get(b.movementId);
+      const payment = b.paymentId && payments.get(b.paymentId);
+      check(movement && payment && payment.movementId === movement.id && payment.accountId === b.accountId
+        && payment.reflected && !payment.reversed && !payment.debit && payment.at <= b.at && b.difference, invalid);
+      const sign = movement.kind === "income" || movement.kind === "refund" ? 1n : -1n;
+      check((b.treatment === "linked" || b.treatment === movement.kind)
+        && cents(b.difference) === sign * cents(payment.amount), "El pago debe corresponder a la diferencia del saldo.");
+      unique(keys, "adjustment:" + payment.id, "Ese pago ya está asociado a un ajuste de saldo.");
+    } else check(!b.movementId && !b.paymentId, invalid);
   }
   for (const t of data.transfers) {
     const from = accounts.get(t.fromId), to = accounts.get(t.toId);
     check(from && to && from !== to, invalid);
     check(from.currency !== to.currency || cents(t.amount) === cents(t.received), "La transferencia debe conservar el importe.");
+    check(!t.capital || from.type === "investment", "El capital retirado corresponde a una inversión.");
+    if (t.rate) {
+      check(from.currency !== to.currency, "La cotización solo corresponde a transferencias entre monedas distintas.");
+      const converted = convertMoney({
+        amount: t.amount, fromCurrencyCode: from.currency, toCurrencyCode: to.currency,
+        rate: { value: t.rate, baseCurrencyCode: "USD", quoteCurrencyCode: "ARS" },
+      }, "aggregate");
+      check(converted && cents(t.received) === cents(converted), "Revisá el importe recibido y la cotización.");
+    }
   }
   for (const m of data.movements) {
     safeAlias(m.holder);
@@ -155,6 +197,13 @@ function validateGraph(data: FinanceData, priorMovements: Map<string, Movement>,
     check(!m.cardId || cards.has(m.cardId), invalid);
     check(!m.loanId || loans.get(m.loanId)?.currency === m.currency, invalid);
     check(!m.documentId || m.kind === "income", invalid);
+    check(!m.accountId || accounts.get(m.accountId)?.currency === m.currency, invalid);
+    check(!m.incomeType || m.kind === "income", invalid);
+    check(!m.reserveAccountId || (m.reserved && accounts.get(m.reserveAccountId)?.currency === m.currency), invalid);
+    check(!m.reservationOnly || (m.kind === "expense" && m.reserved && m.amount), "Revisá el importe de la reserva.");
+    check(!m.released || m.reserved, invalid);
+    check(!m.reserved || ["expense", "statement", "loan", "payoff", "purchase", "installment"].includes(m.kind),
+      "Solo podés reservar dinero para un pago.");
     if (m.paymentId) {
       const payment = payments.get(m.paymentId);
       const statement = payment && movements.get(payment.movementId);
@@ -165,7 +214,7 @@ function validateGraph(data: FinanceData, priorMovements: Map<string, Movement>,
       unique(keys, "payment:" + m.paymentId, "Ese pago ya se concilió con otro control.");
     }
     check(!m.unbilled || isCardLine(m), "Solo los consumos y ajustes de tarjeta pueden quedar pendientes de liquidación.");
-    check(!["statement","purchase","refund","adjustment","installment"].includes(m.kind) || m.cardId, invalid);
+    check(!["statement","purchase","adjustment","installment"].includes(m.kind) || m.cardId, invalid);
     check((m.kind === "loan" || m.kind === "payoff") === !!m.loanId, invalid);
     if (m.splits?.length) {
       check(!m.categoryId && m.splits.length >= 2 && m.splits.every(part => categories.has(part.categoryId)) && m.amount
@@ -217,8 +266,8 @@ function validateGraph(data: FinanceData, priorMovements: Map<string, Movement>,
     const m = movements.get(p.movementId), a = accounts.get(p.accountId);
     check(m && a, invalid);
     if (p.reversed) continue;
-    check(!m.cancelled && ["income","expense","loan","statement","payoff"].includes(m.kind)
-      && m.amount && m.certainty === "confirmed", "Confirmá el importe del compromiso antes de registrar un pago.");
+    check(!m.cancelled && (["income","expense","loan","statement","payoff"].includes(m.kind)
+      || (m.kind === "refund" && !m.cardId)) && m.amount, "Confirmá el importe del compromiso antes de registrar un pago.");
     if (newPayments.has(p.id)) {
       check(!a.archived && (!m.loanId || !loans.get(m.loanId)?.archived),
         "Reactivá la cuenta o el préstamo antes de registrar el pago.");
@@ -238,6 +287,8 @@ function validateGraph(data: FinanceData, priorMovements: Map<string, Movement>,
       "Revisá la moneda de la cuenta y el importe debitado.");
     const total = (paid.get(m.id) ?? 0n) + cents(p.amount);
     check(total <= cents(m.amount), "Los pagos superan el importe. Corregí o revertí el pago primero.");
+    check(m.certainty === "confirmed" || (m.certainty === "estimated" && !["income", "refund"].includes(m.kind)
+      && total < cents(m.amount)), "Confirmá el importe definitivo antes de completar el pago.");
     paid.set(m.id, total);
   }
   for (const p of data.payments) {
@@ -258,6 +309,7 @@ export function applyChanges(data: FinanceData, changes: FinanceChanges, now: st
   const priorMovements = new Map<string, Movement>();
   const newPayments = new Set<string>();
   const reversals = new Set<string>();
+  const detached = new Map<string, FinanceData["balances"][number]>();
   for (const collection of Object.keys(schemas) as Collection[]) {
     data[collection].forEach((row, pos) => current.set(row.id, { collection, pos }));
   }
@@ -271,7 +323,13 @@ export function applyChanges(data: FinanceData, changes: FinanceChanges, now: st
       const row = { ...input, createdAt: old?.createdAt ?? now, updatedAt: now };
       if (collection === "payments" && !old) newPayments.add(row.id);
       if ("at" in row) check(row.at <= now, "La operación efectiva no puede tener una fecha futura.");
-      if (old && collection === "balances") throw new FinanceError("Actualizá el saldo con un nuevo corte.");
+      if (old && collection === "balances") {
+        const before = old as FinanceData["balances"][number], after = row as typeof before;
+        check(before.accountId === after.accountId && before.at === after.at
+          && before.amount === after.amount && before.difference === after.difference,
+          "Actualizá el saldo con un nuevo corte.");
+        if (before.paymentId && before.paymentId !== after.paymentId) detached.set(before.paymentId, before);
+      }
       if (old && (collection === "payments" || collection === "transfers")) {
         const previous = old as FinanceData["payments"][number];
         check("reversed" in row && row.reversed && !previous.reversed
@@ -306,6 +364,33 @@ export function applyChanges(data: FinanceData, changes: FinanceChanges, now: st
     data.movements[pos] = row;
     changed.push({ collection: "movements", row });
   });
+  if (reversals.size) data.balances.forEach((balance, pos) => {
+    if (!balance.paymentId || !reversals.has(balance.paymentId) || seen.has(balance.id)) return;
+    detached.set(balance.paymentId, balance);
+    const row = { ...balance, treatment: "review" as const, updatedAt: now };
+    delete row.movementId;
+    delete row.paymentId;
+    data.balances[pos] = row;
+    changed.push({ collection: "balances", row });
+  });
+  if (detached.size) {
+    // Only entries created by the adjustment disappear with its payment.
+    // Keep linked obligations, corrections and entries with other payments.
+    const active = new Set(data.payments.filter(p => !p.reversed).map(p => p.movementId));
+    for (const [id, balance] of detached) {
+      check(reversals.has(id), "Revertí el pago anterior antes de cambiar el ajuste.");
+      const { movementId, treatment } = balance;
+      if (!movementId || (treatment !== "expense" && treatment !== "income")
+        || seen.has(movementId) || active.has(movementId)) continue;
+      const pos = current.get(movementId)!.pos;
+      const movement = data.movements[pos]!;
+      const payment = data.payments[current.get(id)!.pos]!;
+      if (cents(movement.amount!) !== cents(payment.amount)) continue;
+      const row = { ...movement, cancelled: true, updatedAt: now };
+      data.movements[pos] = row;
+      changed.push({ collection: "movements", row });
+    }
+  }
   validateGraph(data, priorMovements, newPayments);
   return changed;
 }

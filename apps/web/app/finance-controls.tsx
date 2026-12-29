@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import type { Balance } from '@salarivo/finance';
 import { cents, type Account, type Budget, type Card, type Category, type Currency, type FinanceChanges, type FinanceData, type financeSummary, type Loan, type Movement, type MovementKind, type Payment, type Transfer } from '@salarivo/finance';
 import { buenosAiresDateTimeIso } from './format';
 import { usePrivacyMode } from './privacy-mode';
@@ -7,23 +8,25 @@ import styles from './finance.module.css';
 
 export type Summary = ReturnType<typeof financeSummary>;
 export type Item = Summary['items'][number];
-export type Panel = 'summary' | 'movements' | 'accounts' | 'cards' | 'loans' | 'plan' | 'categories' | 'import' | 'settings';
+export type Panel = 'summary' | 'movements' | 'accounts' | 'commitments' | 'cards' | 'loans' | 'analysis' | 'plan' | 'categories' | 'import' | 'settings';
 export type Editor =
-  | { type: 'entry'; item?: Movement; kind: MovementKind; cardId?: string; loanId?: string; currency?: Currency }
+  | { type: 'entry'; item?: Movement; kind: MovementKind; cardId?: string; loanId?: string; currency?: Currency; accountId?: string; pending?: boolean }
+  | { type: 'reserve'; item?: Movement; accountId?: string }
   | { type: 'payment'; items: Item[]; payment?: Payment }
-  | { type: 'balance'; account?: Account }
-  | { type: 'account'; account?: Account }
+  | { type: 'balance'; account?: Account; review?: Balance }
+  | { type: 'account'; account?: Account; investment?: boolean }
   | { type: 'card'; card?: Card }
-  | { type: 'loan'; loan?: Loan }
+  | { type: 'loan'; loan?: Loan; addInstallment?: boolean }
   | { type: 'budget'; budget?: Budget }
   | { type: 'category'; category?: Category }
   | { type: 'rule' }
   | { type: 'classify'; items: Movement[] }
-  | { type: 'transfer' }
+  | { type: 'transfer'; account?: Account }
   | { type: 'reverse'; payment?: Payment; transfer?: Transfer }
   | { type: 'next' };
 export type Filters = {
   currency?: Currency; categoryId?: string; cardId?: string; status?: string; kind?: MovementKind; ids?: string[];
+  accountId?: string; review?: boolean; allPeriods?: boolean; cash?: boolean;
 };
 export type Workspace = {
   data: FinanceData;
@@ -31,7 +34,7 @@ export type Workspace = {
   summary: Summary;
   busy: boolean;
   open: (editor: Editor) => void;
-  save: (changes: FinanceChanges) => Promise<boolean>;
+  save: (changes: FinanceChanges, message?: string) => Promise<boolean>;
   navigate: (panel: Panel, filters?: Filters, period?: string) => void;
 };
 export const currencies: Currency[] = ['ARS', 'USD'];
@@ -75,7 +78,7 @@ export function readTime(form: FormData, original?: string) {
   if (original && localTime(original) === at) return original;
   // A new bank cutoff followed immediately by a payment must keep their order.
   const now = new Date().toISOString();
-  if (at === localTime(now)) return now;
+  if ((!original && form.has('useNow')) || at === localTime(now)) return now;
   const iso = buenosAiresDateTimeIso(at);
   if (!iso) throw new Error('Revisá la fecha y la hora.');
   return iso;
@@ -89,7 +92,9 @@ export function Amount({ label = 'Importe', name = 'amount', value, optional, di
 }
 
 export function DateTime({ value, label = 'Fecha y hora de Argentina' }: { value?: string; label?: string }) {
-  return <label>{label}<input type="datetime-local" required name="at" max={localTime()} defaultValue={localTime(value)} /></label>;
+  const [custom, setCustom] = useState(!!value);
+  return <label>{label}<input type="datetime-local" required name="at" max={localTime()} defaultValue={localTime(value)}
+    onChange={() => setCustom(true)} />{!custom && <input type="hidden" name="useNow" />}</label>;
 }
 
 export function CurrencyField({ value, onChange, locked }: {

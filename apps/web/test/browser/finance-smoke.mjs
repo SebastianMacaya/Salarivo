@@ -119,7 +119,7 @@ async function submit(label = 'Guardar') {
   await browser.waitFor('!' + dialog);
 }
 async function responsiveChecks() {
-  for (const width of [360,390,768,1366,1920]) {
+  for (const width of [360,390,430,768,1366,1920]) {
     await browser.viewport(width, width < 768 ? 844 : 1000);
     await visit();
     await layout('summary', width, true);
@@ -127,10 +127,10 @@ async function responsiveChecks() {
     await browser.waitFor(dialog);
     await layout('expense', width, true);
     await click('Cancelar', dialog);
-    for (const name of ['movements','accounts','cards','loans','plan','categories','settings','import']) {
+    for (const name of ['movements','accounts','commitments','cards','loans','analysis','plan','categories','settings','import']) {
       await panel(name);
       if (name === 'import') await browser.waitFor(page + '.querySelector("input[type=file][accept*=xlsx]")');
-      await layout(name, width, width === 390 || width === 1366);
+      await layout(name, width, true);
     }
     await panel('summary');
     await browser.evaluate('[...document.querySelectorAll("button[aria-label=\\"Ocultar importes\\"]")].find(b=>b.getClientRects().length).click()');
@@ -189,7 +189,7 @@ async function interactions() {
   await submit();
   assert.equal(await browser.evaluate('window.__book.movements.at(-1).documentId'), id(67));
   await panel('accounts');
-  await click('Actualizar saldo');
+  await click('Ajustar saldo');
   await input('amount', '460,04');
   await submit();
   await panel('cards');
@@ -243,25 +243,32 @@ async function calendarSelection() {
 try {
   await mkdir(output, { recursive: true });
   await browser.viewport(390, 844);
-  if (!process.env.SALARIVO_ONLY_SETTINGS) {
+  const scenario = process.env.SALARIVO_FINANCE_SCENARIO;
+  if (!scenario && !process.env.SALARIVO_ONLY_SETTINGS) {
     await visit();
     await importSmoke(browser);
     await verifyWrites(sample());
   }
-  if (!process.env.SALARIVO_ONLY_IMPORT) {
+  if (!scenario && !process.env.SALARIVO_ONLY_IMPORT) {
     await visit(emptyFinance());
     await settingsSmoke(browser);
     await verifyWrites(emptyFinance());
     console.log('Settings passed.');
   }
   if (!process.env.SALARIVO_ONLY_IMPORT && !process.env.SALARIVO_ONLY_SETTINGS) {
-    await calendarSelection();
-    await interactions();
-    await responsiveChecks();
-    console.log('Finance interface checks passed at 360, 390, 768, 1366 and 1920px.');
+    const tools = {browser,visit,verifyWrites,click,input,change,submit,panel,layout,page,dialog,render,sample};
+    if (!scenario || scenario === 'overview') await (await import('./finance-overview-browser.mjs')).overviewScenarios(tools);
+    if (!scenario || scenario === 'daily') await (await import('./finance-daily-browser.mjs')).dailyScenarios(tools);
+    if (!scenario || scenario === 'assets') await (await import('./finance-assets-browser.mjs')).assetScenarios(tools);
+    if (!scenario || scenario === 'screens') await responsiveChecks();
+    if (!scenario || scenario === 'actions') {
+      await calendarSelection();
+      await interactions();
+    }
+    if (!scenario) console.log('Finance interface checks passed at 360, 390, 430, 768, 1366 and 1920px.');
   }
   assert.deepEqual(errors, []);
-  console.log('Finance import browser checks passed.');
+  console.log(scenario ? 'Finance ' + scenario + ' passed.' : 'Finance import browser checks passed.');
 } catch (error) {
   console.error(errors);
   await browser.screenshot(join(output, 'failed.png'));

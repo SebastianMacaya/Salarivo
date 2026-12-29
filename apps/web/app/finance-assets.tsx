@@ -1,73 +1,15 @@
 import { useState } from 'react';
 import {
-  addMonths, cardStatistics, cashStatistics, loanStatus, ratio, type Currency, type Movement,
+  addMonths, amountOf, cardStatistics, isCardLine, loanStatus, ratio, type Currency, type Movement,
 } from '@salarivo/finance';
-import { dateLabel, periodLabel, timestampLabel } from './format';
+import { dateLabel, periodLabel } from './format';
 import { MoneyValue, SensitiveValue, usePrivacyMode } from './privacy-mode';
-import { Empty, Progress, categoryName, currencies, type Workspace } from './finance-controls';
+import { Empty, Progress, categoryName, statusLabels, type Item, type Workspace } from './finance-controls';
 import { CurrencyChoice } from './finance-ledger';
 import styles from './finance.module.css';
+import view from './finance-accounts.module.css';
 
-export function Accounts({ data, summary, open, navigate }: Workspace) {
-  const { enabled: hidden } = usePrivacyMode();
-  const account = (id: string) => data.accounts.find(a => a.id === id);
-  const payments = currencies.flatMap(c => cashStatistics(data, summary, c).flows)
-    .sort((a, b) => b.at.localeCompare(a.at));
-  const [limit, setLimit] = useState(25);
-  return <>
-    {!hidden && <div className={styles.actions}>
-      <button className="button primary" onClick={() => open({ type: 'account' })}>+ Cuenta</button>
-      {data.accounts.filter(a => !a.archived).length > 1 && <button className="button secondary" onClick={() => open({ type: 'transfer' })}>Transferencia propia</button>}
-    </div>}
-    {!data.accounts.length && <Empty>Agregá una cuenta por moneda para registrar saldos y pagos.</Empty>}
-    <div className={styles.grid}>
-      {data.accounts.map(a => {
-        const current = summary.accounts.find(s => s.id === a.id)!;
-        const cuts = data.balances.filter(b => b.accountId === a.id).sort((a,b) => b.at.localeCompare(a.at));
-        return <section className="panel" key={a.id}>
-          <div className="panel-heading"><h2><SensitiveValue value={a.label} /></h2><span className={styles.badge}>{a.currency}{a.archived && ' · Archivada'}</span></div>
-          {a.bank && <SensitiveValue value={a.bank} />}
-          <div className={styles.metric}><span>Saldo real</span><strong>{current.amount === null ? 'Sin corte' : <MoneyValue value={current.amount} currency={a.currency} />}</strong></div>
-          <small>Último corte · {timestampLabel(current.at)}</small>
-          <div className={styles.line}>Movimientos posteriores<MoneyValue value={current.delta} currency={a.currency} /></div>
-          <details className={styles.extra}>
-            <summary>Historial de saldos ({cuts.length})</summary>
-            {cuts.map(b => <div className={styles.line} key={b.id}><small>{timestampLabel(b.at)}</small><MoneyValue value={b.amount} currency={a.currency} /></div>)}
-            <p className={styles.hint}>Cada corte reemplaza la base de cálculo. Una diferencia de saldo no genera un movimiento.</p>
-          </details>
-          {!hidden && <div className={styles.actions}>
-            {!a.archived && <button className="button secondary" onClick={() => open({ type: 'balance', account: a })}>Actualizar saldo</button>}
-            <button className="text-button" onClick={() => open({ type: 'account', account: a })}>Editar cuenta</button>
-          </div>}
-        </section>;
-      })}
-    </div>
-    <section className="panel">
-      <div className="panel-heading"><h2>Flujo de caja · {periodLabel(summary.period)}</h2></div>
-      {!payments.length && <Empty>Sin cobros ni pagos registrados en este período.</Empty>}
-      {payments.slice(0, limit).map(p => {
-        const movement = data.movements.find(m => m.id === p.movementId)!;
-        const a = account(p.accountId)!;
-        return <button key={p.id} type="button" className={styles.listButton} onClick={() => navigate('movements', { ids: [movement.id] }, movement.period)}>
-          <span><SensitiveValue value={movement.label} /><small><SensitiveValue value={a.label} /> · {timestampLabel(p.at)}{p.reflected && ' · Ya incluido en saldo'}</small></span>
-          <span>{movement.kind === 'income' ? 'Cobro' : 'Pago'} · <MoneyValue value={p.debit ?? p.amount} currency={a.currency} /></span>
-        </button>;
-      })}
-      {payments.length > limit && <button className="button secondary" onClick={() => setLimit(limit + 25)}>Ver más</button>}
-    </section>
-    {!!data.transfers.length && <section className="panel"><div className="panel-heading"><h2>Transferencias propias</h2></div>
-      {data.transfers.slice().sort((a,b) => b.at.localeCompare(a.at)).slice(0, limit).map(t => {
-        const from = account(t.fromId)!, to = account(t.toId)!;
-        return <div className={styles.row} key={t.id}>
-          <span><SensitiveValue value={from.label} /> · <MoneyValue value={t.amount} currency={from.currency} /> → <SensitiveValue value={to.label} /> · <MoneyValue value={t.received} currency={to.currency} />
-            <small>{timestampLabel(t.at)}{t.reversed && ' · Revertida'}</small></span>
-          {!t.reversed && !hidden && <button className="text-button" onClick={() => open({ type: 'reverse', transfer: t })}>Revertir</button>}
-        </div>;
-      })}
-      {data.transfers.length > limit && <button className="button secondary" onClick={() => setLimit(limit + 25)}>Ver más</button>}
-    </section>}
-  </>;
-}
+export { Accounts } from './finance-accounts';
 
 export function Categories({ data, open, save, navigate }: Workspace) {
   const { enabled: hidden } = usePrivacyMode();
@@ -96,59 +38,123 @@ export function Categories({ data, open, save, navigate }: Workspace) {
   </div>;
 }
 
-export function Cards({ data, summary, open, navigate, period }: Workspace) {
+function dueLabel(item: Item) {
+  if (item.due) return (item.overdue ? 'Venció el ' : 'Vence el ') + dateLabel(item.due);
+  return item.dueMonth ? 'Vence en ' + periodLabel(item.dueMonth) : 'Vencimiento por confirmar';
+}
+
+function PaymentActions({ item, workspace: { open, data } }: { item: Item; workspace: Workspace }) {
   const { enabled: hidden } = usePrivacyMode();
-  const [currency, setCurrency] = useState<Currency>('ARS');
-  const totals = summary[currency];
-  const money = (value?: string | null) => <MoneyValue value={value} currency={currency} />;
+  if (hidden || !item.included || (item.status !== 'pending' && item.status !== 'partial')) return null;
+  return <div className={styles.actions}>
+    <button className="button primary" onClick={() => open({ type: 'payment', items: [item] })}>
+      {item.kind === 'statement' ? 'Registrar pago' : 'Ya lo pagué'}
+    </button>
+    <button className="button secondary" onClick={() => open({ type: 'reserve', item: data.movements.find(m => m.id === item.id) })}>
+      {item.reserved && !item.released ? 'Editar reserva' : 'Reservar dinero'}
+    </button>
+  </div>;
+}
+
+export function Cards(workspace: Workspace) {
+  const { data, summary, open, navigate, period } = workspace;
+  const { enabled: hidden } = usePrivacyMode();
+  const [currency, setCurrency] = useState<Currency>(() => summary.items.find(m => m.cardId && !m.cancelled)?.currency ?? 'ARS');
+  const money = (value?: string | null) => value == null ? 'Por confirmar' : <MoneyValue value={value} currency={currency} />;
   const openRow = (m: Movement) => open({ type: 'entry', item: data.movements.find(r => r.id === m.id), kind: m.kind });
+  const next = addMonths(period, 1);
+  const rows = summary.allItems.filter(m => m.cardId && m.currency === currency && !m.cancelled && !m.historical);
+  const detail = (ids: string[], allPeriods = false) => navigate('movements', { ids, currency, allPeriods });
+  const group = (label: string, items: Item[]) => !!items.length && <button className={styles.line} onClick={() => detail(items.map(m => m.id), true)}>
+    <span>{label}{items.some(m => m.certainty !== 'confirmed') && <small>Con importes por confirmar</small>}</span>
+    <strong>{money(amountOf(items))}</strong>
+  </button>;
   return <>
-    <div className={styles.line}><CurrencyChoice value={currency} change={setCurrency} />
-      {!hidden && <button className="button primary" onClick={() => open({ type: 'card' })}>+ Tarjeta</button>}</div>
+    <div className={styles.line}>
+      {!!data.cards.length && <CurrencyChoice value={currency} change={setCurrency} />}
+      {!hidden && <div className={styles.actions}>
+        <button className="button primary" onClick={() => open({ type: 'card' })}>Agregar tarjeta</button>
+        {!!data.cards.length && <button className="button secondary" onClick={() => navigate('import')}>Importar resumen</button>}
+      </div>}
+    </div>
     {!data.cards.length && <Empty>Agregá tu tarjeta por alias para registrar consumos, cuotas y resúmenes.</Empty>}
-    {!!data.cards.length && <section className="panel">
-      <div className="panel-heading"><h2>Compras en cuotas · {currency}</h2></div>
-      <div className={styles.metrics}>
-        <button className={styles.metric} onClick={() => navigate('movements', { kind: 'installment', currency })}>Cuotas del período<strong>{money(totals.installments)}</strong></button>
-        <button className={styles.metric} onClick={() => navigate('movements', { kind: 'installment', currency }, addMonths(period, 1))}>Próximo ciclo<strong>{money(totals.nextInstallments)}</strong></button>
-        <button className={styles.metric} onClick={() => navigate('plan')}>Total nominal futuro<strong>{money(totals.futureInstallments)}</strong></button>
-      </div>
-      <p className={styles.hint}>Solo importes conocidos o estimados. Las cuotas del período se excluyen del total futuro. Estar en el resumen no implica haber pagado.</p>
-    </section>}
     <div className={styles.grid}>{data.cards.map(card => {
       const stats = cardStatistics(summary, card.id, currency);
       const bill = stats.statement;
       const historical = bill?.status === 'control';
-      const detail = (ids: string[]) => navigate('movements', { ids, currency });
+      const cardRows = rows.filter(m => m.cardId === card.id);
+      const otherBills = cardRows.filter(m => m.kind === 'statement' && m.included && m.id !== bill?.id);
+      const lines = cardRows.filter(m => isCardLine(m) && !m.excluded);
+      // A confirmed statement owns its lines. Only show purchases outside it
+      // as upcoming, using the same cycle and unbilled flags as the engine.
+      const upcoming = lines.filter(m => m.included && (m.period === period || !!bill && m.period === next && !m.unbilled));
+      const later = lines.filter(m => m.kind === 'installment' && m.period > period);
+      const nextInstallments = later.filter(m => m.period === next);
+      const purchases = upcoming.filter(m => m.kind === 'purchase' || m.kind === 'installment' && m.installment === 1);
+      const earlier = upcoming.filter(m => m.kind === 'installment' && m.installment !== 1);
+      const adjustments = upcoming.filter(m => m.kind === 'adjustment' || m.kind === 'refund');
       return <article key={card.id} className="panel">
         <div className="panel-heading"><h2><SensitiveValue value={card.label} />{card.archived && ' · Archivada'}</h2>
           {!hidden && <button className="text-button" onClick={() => open({ type: 'card', card })}>Editar tarjeta</button>}</div>
         {card.bank && <small><SensitiveValue value={card.bank} /></small>}
-        {stats.partial && <p className={styles.amber}>Período parcial · pendiente de conciliación</p>}
         {bill && <div className={styles.note}>
-          <div className={styles.line}>{historical ? 'Resumen histórico' : 'Total a pagar'}<strong>{money(bill.amount)}</strong></div>
-          <small>{bill.certainty === 'confirmed' ? 'Confirmado' : 'Provisorio'} · {bill.reconciled ? 'Conciliado' : 'Sin conciliar'}</small>
-          <div className={styles.line}>Liquidado{money(bill.billed)}</div>
-          <div className={styles.line}>Pagos registrados{money(bill.paid)}</div>
-          {historical ? <small>Excluido de la proyección y los avisos de pago.</small>
-            : <div className={styles.line}>Pendiente<strong>{money(bill.remaining)}</strong></div>}
-          <small>Cierre {dateLabel(bill.close)} · Vencimiento {dateLabel(bill.due)}</small>
-          {!hidden && <div className={styles.actions}>
-            {bill.payable && <button className="button primary" onClick={() => open({ type: 'payment', items: [bill] })}>Registrar pago</button>}
-            <button className="text-button" onClick={() => openRow(bill)}>Editar resumen</button>
-          </div>}
-          <button className="text-button" onClick={() => detail([bill.id])}>Ver pagos y detalle</button>
+          <strong>{historical ? 'Resumen histórico' : bill.status === 'paid' ? 'Resumen pagado' : 'Próximo pago'} · {periodLabel(period)}</strong>
+          <strong className={view.amount}>{money(historical || bill.status === 'paid' || bill.amount === null ? bill.amount : bill.remaining)}</strong>
+          {bill.certainty !== 'confirmed' && <small>{bill.amount === null && bill.reference ? <>Última referencia · {money(bill.reference)}</> : 'Importe estimado'}</small>}
+          {historical ? <small>Sin efecto en tus pagos pendientes.</small> : bill.status !== 'paid' && <>
+            <strong className={bill.overdue ? styles.negative : ''}>{dueLabel(bill)}</strong>
+            {bill.excluded && <small>Fuera de tu proyección.</small>}
+            <div className={styles.line}>Ya pagaste{money(bill.paid)}</div>
+            <div className={styles.line}>Reservado{money(bill.reservedRemaining)}</div>
+            {bill.status === 'partial' && <small>Total del resumen · {money(bill.amount)}</small>}
+            <PaymentActions item={bill} workspace={workspace} />
+          </>}
+          <small>{bill.close ? 'Cierre · ' + dateLabel(bill.close) : 'Cierre por confirmar'}</small>
+          <div className={styles.actions}>
+            {!hidden && <button className="text-button" onClick={() => openRow(bill)}>Editar resumen y fechas</button>}
+            <button className="text-button" onClick={() => detail([bill.id])}>Ver pagos</button>
+          </div>
         </div>}
-        {!!stats.items.length && <>
-          <div className={styles.line}>Consumos según el resumen{money(stats.observed)}</div>
-          <div className={styles.line}>Consumos netos identificados{money(stats.billed)}</div>
+        {!bill && <Empty>Todavía no cargaste el resumen de {periodLabel(period)} en {currency}.</Empty>}
+        {!!otherBills.length && <button className="text-button" onClick={() => navigate('commitments', { ids: otherBills.map(m => m.id) })}>
+          Ver resúmenes pendientes de otros períodos ({otherBills.length})
+        </button>}
+        <div className={styles.actions}>
+          {!hidden && !card.archived && <>
+            <button className="button compact" onClick={() => open({ type: 'entry', kind: 'purchase', cardId: card.id, currency })}>Agregar consumo</button>
+            <button className="button compact" onClick={() => open({ type: 'entry', kind: 'installment', cardId: card.id, currency })}>+ Cuotas</button>
+            {!bill && <button className="button compact" onClick={() => open({ type: 'entry', kind: 'statement', cardId: card.id, currency })}>Cargar resumen</button>}
+          </>}
+          <button className="text-button" onClick={() => navigate('movements', { cardId: card.id, currency })}>Ver consumos</button>
+        </div>
+        {!!upcoming.length && <div className={view.section}>
+          <h3>Consumos del próximo resumen</h3>
+          {group('Compras nuevas', purchases)}
+          {group('Cuotas anteriores', earlier)}
+          {group('Cargos y reintegros', adjustments)}
+          {[purchases, earlier, adjustments].filter(g => g.length).length > 1 && group('Total sin liquidar', upcoming)}
+          <small>El banco todavía puede ajustar este total. Las compras con tarjeta no debitan el saldo de tus cuentas.</small>
+        </div>}
+        {!!later.length && <div className={view.section}>
+          <h3>Cuotas futuras</h3>
+          {group('Desde ' + periodLabel(next), later)}
+          {nextInstallments.length < later.length && group('De ese total, en ' + periodLabel(next), nextInstallments)}
+          <small>Incluyen las del próximo período. No las sumes al pago actual.</small>
+          <button className="text-button" onClick={() => detail(later.map(m => m.id), true)}>Ver cuotas</button>
+        </div>}
+        {!!stats.items.length && <details className={styles.extra}>
+          <summary>Detalle de {periodLabel(period)}{stats.partial && ' · Para revisar'}</summary>
+          {bill && <small>{bill.reconciled ? 'Revisado con el resumen' : 'Falta revisar el resumen'}</small>}
+          {bill?.billed && <div className={styles.line}>Total liquidado{money(bill.billed)}</div>}
+          {stats.observed && <div className={styles.line}>Consumos según el resumen{money(stats.observed)}</div>}
+          {stats.billed && <div className={styles.line}>Consumos netos identificados{money(stats.billed)}</div>}
           {stats.gap !== null && <div className={styles.line}>Diferencia de consumos{money(stats.gap)}</div>}
           <small>Comparamos compras y cuotas menos reintegros. Los cargos y los movimientos sin liquidar quedan fuera de ese control.</small>
-          <div className={styles.line}>Gasto total identificado{money(stats.total)}</div>
+          {stats.total && <div className={styles.line}>Gasto total identificado{money(stats.total)}</div>}
           {stats.unbilled && <div className={styles.line}>Del total, sin liquidar{money(stats.unbilled)}</div>}
-          <div className={styles.line}>Compras nuevas{money(stats.purchases)}</div>
-          <div className={styles.line}>Reintegros{money(stats.refunds)}</div>
-          <div className={styles.line}>Cuotas del período{money(stats.installmentAmount)}</div>
+          {stats.purchases && <div className={styles.line}>Compras nuevas{money(stats.purchases)}</div>}
+          {stats.refunds && <div className={styles.line}>Reintegros{money(stats.refunds)}</div>}
+          {!!stats.installments.length && <div className={styles.line}>Cuotas del período{money(stats.installmentAmount)}</div>}
           {stats.adjustments && <div className={styles.line}>Impuestos, cargos y ajustes{money(stats.adjustments)}</div>}
           <small>El consumo y el importe a pagar pueden diferir. Las cuotas y los consumos dentro del resumen no vuelven a descontarse.</small>
           {stats.installments.map(m => <button className={styles.listButton} key={m.id} onClick={() => detail([m.id])}>
@@ -160,36 +166,36 @@ export function Cards({ data, summary, open, navigate, period }: Workspace) {
             {stats[group].map(g => <button className={styles.listButton} key={g.label ?? ''} onClick={() => detail(g.ids)}>
               <SensitiveValue value={g.label} missing="Sin identificar" />{money(g.amount)}</button>)}
           </details>)}
-        </>}
-        {!bill && <Empty>Sin resumen a pagar en {currency}. Los consumos sin liquidar se proyectan por separado.</Empty>}
-        <div className={styles.actions}>
-          {!hidden && !card.archived && <>
-            <button className="button secondary" onClick={() => open({ type: 'entry', kind: 'purchase', cardId: card.id, currency })}>+ Compra</button>
-            <button className="button secondary" onClick={() => open({ type: 'entry', kind: 'installment', cardId: card.id, currency })}>+ Cuotas</button>
-            {!bill && <button className="button secondary" onClick={() => open({ type: 'entry', kind: 'statement', cardId: card.id, currency })}>+ Resumen</button>}
-          </>}
-          <button className="text-button" onClick={() => navigate('movements', { cardId: card.id, currency })}>Ver movimientos</button>
-        </div>
+        </details>}
       </article>;
     })}</div>
-    {!hidden && <button className="button secondary" onClick={() => navigate('import')}>Importar Excel o resumen PDF</button>}
+    {data.cards.length > 1 && rows.some(m => m.kind === 'installment' && m.period >= period) && <section className="panel">
+      <div className="panel-heading"><h2>Cuotas de todas tus tarjetas · {currency}</h2></div>
+      {group('Cuotas del período', rows.filter(m => m.kind === 'installment' && m.period === period))}
+      {group('Cuotas futuras', rows.filter(m => m.kind === 'installment' && m.period > period))}
+      {group('De ese total, en ' + periodLabel(next), rows.filter(m => m.kind === 'installment' && m.period === next))}
+      <button className="text-button" onClick={() => navigate('plan')}>Ver proyecciones</button>
+    </section>}
   </>;
 }
 
-export function Loans({ data, summary, open, navigate }: Workspace) {
+export function Loans(workspace: Workspace) {
+  const { data, summary, open, navigate } = workspace;
   const { enabled: hidden } = usePrivacyMode();
   return <>
-    {!hidden && <div className={styles.actions}><button className="button primary" onClick={() => open({ type: 'loan' })}>+ Préstamo</button></div>}
+    {!hidden && <div className={styles.actions}><button className="button primary" onClick={() => open({ type: 'loan' })}>Agregar préstamo</button></div>}
     {!data.loans.length && <Empty>Agregá un préstamo tradicional, variable o UVA. Podés cargar solo las cuotas y fechas que conozcas.</Empty>}
     <div className={styles.grid}>{data.loans.map(loan => {
       const status = loanStatus(data, loan, summary.asOf);
-      const rows = data.movements.filter(m => m.loanId === loan.id && !m.cancelled);
+      const rows = summary.allItems.filter(m => m.loanId === loan.id && !m.cancelled);
       const installments = rows.filter(m => m.kind === 'loan').sort((a,b) => a.installment! - b.installment!);
       const payoff = rows.find(m => m.kind === 'payoff');
       const money = (value?: string | null) => <MoneyValue currency={loan.currency} value={value} />;
-      const edit = (m: Movement) => open({ type: 'entry', item: m, kind: m.kind });
+      const edit = (m: Movement) => open({ type: 'entry', item: data.movements.find(item => item.id === m.id), kind: m.kind });
       const detail = (m: Movement) => navigate('movements', { ids: [m.id] }, m.period);
-      const next = status.next;
+      const next = installments.find(m => m.id === status.next?.id);
+      const lastPaid = installments.filter(m => m.status === 'paid').at(-1)?.amount ?? loan.lastPaid;
+      const planned = payoff && !payoff.excluded && !status.closed;
       return <article className="panel" key={loan.id}>
         <div className="panel-heading">
           <h2><SensitiveValue value={loan.label} /> · {loan.type === 'uva' ? 'UVA' : loan.type === 'fixed' ? 'Tradicional' : 'Variable'}</h2>
@@ -198,37 +204,60 @@ export function Loans({ data, summary, open, navigate }: Workspace) {
         {loan.bank && <small><SensitiveValue value={loan.bank} /></small>}
         <div className={styles.line}>{status.paid} de {loan.total} cuotas pagadas<strong>{status.pending} pendientes</strong></div>
         <Progress percent={ratio(String(status.paid), String(loan.total))} />
-        <div className={styles.line}>Capital original{money(loan.principal)}</div>
-        <div className={styles.line}>Deuda informada{money(loan.debt)}</div>
-        <div className={styles.line}>Última cuota informada{money(loan.lastPaid)}</div>
-        <small>Referencia · {dateLabel(loan.referenceDate)}</small>
-        <div className={styles.line}>Cuotas confirmadas pendientes{money(status.known)}</div>
-        {!!status.unknown && <small>Sin importe confirmado en {status.unknown} cuotas. El subtotal conocido no equivale al capital adeudado.</small>}
         {next && <div className={styles.note}>
-          <strong>Próxima cuota contractual · {next.installment}</strong>
-          <div className={styles.line}>Vence {next.due ? dateLabel(next.due) : periodLabel(next.dueMonth)}
-            {next.amount === null ? 'A confirmar' : money(next.amount)}</div>
-          {next.reference && <small>Referencia estimada · {money(next.reference)}</small>}
-          <small>Presupuestada en {periodLabel(next.period)}</small>
+          <strong>Próxima cuota · {next.installment} de {loan.total}</strong>
+          {next.amount === null ? <strong>Importe por confirmar · {loan.currency}</strong> :
+            <strong className={view.amount}>{money(next.remaining)}</strong>}
+          <strong className={next.overdue ? styles.negative : ''}>{dueLabel(next)}</strong>
+          {next.certainty === 'estimated' && <small>Importe estimado</small>}
+          {next.amount === null && next.reference && <small>Referencia estimada · {money(next.reference)}</small>}
+          {next.amount === null && lastPaid && <small>Última cuota pagada · {money(lastPaid)}</small>}
+          {next.status === 'partial' && <div className={styles.line}>Ya pagaste{money(next.paid)}</div>}
+          {next.included ? <div className={styles.line}>Reservado{money(next.reservedRemaining)}</div> : <small>{next.reason}</small>}
+          <PaymentActions item={next} workspace={workspace} />
           <div className={styles.actions}>
             {!hidden && <button className="text-button" onClick={() => edit(next)}>Actualizar cuota</button>}
             <button className="text-button" onClick={() => detail(next)}>Ver pagos y detalle</button>
           </div>
         </div>}
+        {!next && !status.closed && !loan.archived && <div className={styles.note}>
+          <strong>Próxima cuota por confirmar · {loan.currency}</strong>
+          {lastPaid && <small>Última cuota pagada · {money(lastPaid)}</small>}
+          {!hidden && <button className="button secondary" onClick={() => open({ type: 'loan', loan, addInstallment: true })}>Cargar próxima cuota</button>}
+        </div>}
         {payoff && <div className={styles.note}>
-          <div className={styles.line}>Cancelación {status.closed ? 'registrada' : payoff.excluded ? 'descartada' : 'prevista'}{money(payoff.amount)}</div>
-          <small>{periodLabel(payoff.period)} · {payoff.certainty === 'confirmed' ? 'Confirmada' : 'Estimada'}</small>
-          {!status.closed && !payoff.excluded && <p>El préstamo sigue activo hasta registrar el pago total. Las cuotas desde ese período quedan fuera de la proyección.</p>}
+          <div className={styles.line}>Cancelación {payoff.status === 'paid' ? 'pagada' : payoff.excluded ? 'descartada' : 'prevista'}
+            <strong>{payoff.amount === null ? 'Por confirmar' : money(payoff.status === 'partial' ? payoff.remaining : payoff.amount)}</strong>
+          </div>
+          <small>{periodLabel(payoff.period)} · {loan.payoffStatus === 'quoted' ? 'Cotización recibida' :
+            loan.payoffStatus === 'requested' ? 'Solicitada al banco' : payoff.certainty === 'confirmed' ? 'Importe confirmado' : 'Importe estimado'}</small>
+          {planned && <>
+            <p>El préstamo sigue activo hasta registrar el pago total. Las cuotas desde {periodLabel(payoff.period)} quedan fuera de la proyección mientras mantengas esta decisión.</p>
+            <div className={styles.line}>Reservado{money(payoff.reservedRemaining)}</div>
+            <PaymentActions item={payoff} workspace={workspace} />
+          </>}
           <div className={styles.actions}>
             {!hidden && !status.closed && <button type="button" className="text-button" onClick={() => edit(payoff)}>Cambiar decisión o importe</button>}
             <button type="button" className="text-button" onClick={() => detail(payoff)}>Ver cancelación y pagos</button>
           </div>
         </div>}
-        {!!installments.length && <details className={styles.extra}><summary>Cronograma · {installments.length} cuotas registradas</summary>
+        <details className={styles.extra}>
+          <summary>Capital, deuda e intereses</summary>
+          <div className={styles.line}>Capital original{money(loan.principal)}</div>
+          {loan.debt && <div className={styles.line}>Deuda informada{money(loan.debt)}</div>}
+          {loan.interest && <div className={styles.line}>Intereses informados{money(loan.interest)}</div>}
+          {loan.lastPaid && <div className={styles.line}>Última cuota informada{money(loan.lastPaid)}</div>}
+          {loan.referenceDate && <small>Referencia · {dateLabel(loan.referenceDate)}</small>}
+          {!status.closed && status.pending > status.unknown && <div className={styles.line}>Cuotas pendientes confirmadas{money(status.known)}</div>}
+          {!!status.unknown && <small>Quedan {status.unknown} cuotas sin importe confirmado. El total de cuotas puede incluir intereses y diferir de tu deuda de capital.</small>}
+          {loan.notes && <small><SensitiveValue value={loan.notes} /></small>}
+        </details>
+        {!!installments.length && <details className={styles.extra}><summary>Cronograma · {installments.length} {installments.length === 1 ? 'cuota registrada' : 'cuotas registradas'}</summary>
           {installments.map(m => <button className={styles.listButton} key={m.id} onClick={() => detail(m)}>
             <span>Cuota {m.installment} · {periodLabel(m.period)}
-              <small>Vence {m.due ? dateLabel(m.due) : periodLabel(m.dueMonth)}{m.certainty !== 'confirmed' && ' · A confirmar'}</small></span>
-            {money(m.amount)}</button>)}
+              <small>{m.status === 'paid' ? 'Pagada' : (m.reason ?? statusLabels[m.status]) + ' · ' + dueLabel(m)}
+                {m.certainty === 'estimated' && ' · Estimada'}</small></span>
+            {m.amount === null ? 'Por confirmar' : money(m.amount)}</button>)}
         </details>}
         {!hidden && <div className={styles.actions}>
           <button className="button secondary" onClick={() => open({ type: 'loan', loan })}>Editar préstamo</button>

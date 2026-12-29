@@ -1,5 +1,5 @@
 import { roundDivide } from "@salarivo/economic-data";
-import { cents, decimal, financeSummary, financialPeriod, buenosAiresDate, isCardLine } from "./engine.ts";
+import { cents, decimal, financeSummary, financialPeriod, buenosAiresDate, isCardLine, consumptionAmount } from "./engine.ts";
 import type { Currency, FinanceData, Movement } from "./model.ts";
 
 type Summary = ReturnType<typeof financeSummary>;
@@ -15,7 +15,7 @@ export function cashStatistics(data: FinanceData, summary: Summary, currency: Cu
     && financialPeriod(buenosAiresDate(p.at), data.settings) === summary.period);
   const values = summary[currency];
   const committed = decimal(cents(values.pending) + cents(values.reserve) + cents(values.paid));
-  const income = decimal(cents(values.income) + cents(values.expected));
+  const income = decimal(cents(values.income) + cents(values.expected) - cents(values.expectedLoans));
   return {
     flows, committed, income, difference: decimal(cents(values.income) - cents(values.paid)),
     committedPercent: ratio(committed, income),
@@ -65,9 +65,9 @@ export function cardStatistics(summary: Summary, cardId: string, currency: Curre
 export function consumptionChange(current: Summary, previous: Summary, currency: Currency) {
   function comparable(summary: Summary) {
     const rows = summary.items.filter(row => row.currency === currency && !row.cancelled);
-    return rows.some(row => row.kind === "expense" || isCardLine(row))
+    return rows.some(row => consumptionAmount(row) !== null)
       && !rows.some(row => (row.kind === "control" && !row.reconciled) ||
-        ((row.kind === "expense" || isCardLine(row)) && row.certainty !== "confirmed"));
+        (!row.reservationOnly && (row.kind === "expense" || isCardLine(row)) && row.certainty !== "confirmed"));
   }
   if (!comparable(current) || !comparable(previous)) return null;
   const last = new Map(previous[currency].categories.map(category => [category.categoryId, category.amount]));

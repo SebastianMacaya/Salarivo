@@ -1338,13 +1338,13 @@ function PrivateApp({ user, authNotice, onAuthNoticeDismiss, onUserChanged, onLo
         {section === 'termination' && <TerminationSimulator key={ownerLocation.employmentId ?? 'default'} api={api} selectedEmploymentId={ownerLocation.employmentId} onEmploymentChange={(employmentId) => navigate('termination', { employmentId })} onManageEmployment={() => navigate('jobs')} />}
         {section === 'settings' && <Settings user={user} onUserChanged={onUserChanged} runSensitive={sensitiveActions.runSensitive} onDeletionRequested={onDeletionRequested} />}
       </main>
-      <nav className="mobile-navigation" aria-label="Accesos principales" inert={sensitiveActions.open || undefined}>
+      {section !== 'finance' && <nav className="mobile-navigation" aria-label="Accesos principales" inert={sensitiveActions.open || undefined}>
         <button type="button" disabled={importBusy} aria-current={section === 'summary' ? 'page' : undefined} onClick={() => navigate('summary')}><span aria-hidden="true">⌂</span>Inicio</button>
         <button type="button" disabled={importBusy} aria-current={section === 'history' && ownerLocation.tab === 'documents' ? 'page' : undefined} onClick={() => navigate('history', { tab: 'documents' })}><span aria-hidden="true">▤</span>Recibos</button>
         <button type="button" disabled={importBusy} aria-current={section === 'import' ? 'page' : undefined} onClick={() => navigate('import')}><span aria-hidden="true">↑</span>Subir</button>
         <button type="button" disabled={importBusy} aria-current={section === 'history' && ownerLocation.tab !== 'documents' ? 'page' : undefined} onClick={() => navigate('history')}><span aria-hidden="true">≋</span>Historial</button>
         <button type="button" aria-label="Más: empleos y cuenta" aria-expanded={menuOpen} aria-controls="private-navigation" onClick={() => setMenuOpen(true)}><span aria-hidden="true">☰</span>Más</button>
-      </nav>
+      </nav>}
       {sensitiveActions.open && <StepUpDialog
         mfaEnabled={Boolean(user.mfaEnabled)}
         onClose={() => sensitiveActions.finish(false)}

@@ -15,7 +15,7 @@ Un dato derivado mantiene la clase del origen si permite inferir información Re
 
 ## Finanzas personales
 
-Son `Restricted` los saldos, ingresos, consumos, tarjetas, préstamos, previsiones, categorías, reglas personales, notas, archivos, filas de origen, huellas de importación y versiones del titular. La cuenta identifica tarjetas por alias. Se rechazan secuencias largas de dígitos en sus alias y titulares. Los campos libres no deben contener números de tarjeta, códigos ni credenciales. El modo privacidad reduce exposición en pantalla. Los archivos descargados conservan los valores sin enmascarar.
+Son `Restricted` los saldos, ajustes, ingresos, consumos, tarjetas, préstamos, transferencias, reservas, inversiones, previsiones, categorías, reglas personales, notas, etiquetas, referencias de comprobantes, archivos, filas de origen, huellas de importación y versiones del titular. La cuenta identifica tarjetas por alias. Se rechazan secuencias largas de dígitos en sus alias y titulares. Los campos libres no deben contener números de tarjeta, códigos ni credenciales. La referencia de comprobante es texto breve y no adjunta un archivo. El modo privacidad reduce exposición en pantalla. Los archivos descargados conservan los valores sin enmascarar.
 
 El navegador lee Excel y resúmenes Visa locales para revisión, sin enviarlos al OCR salarial. La API recibe los registros elegidos y su procedencia para conciliación. La consulta opcional de DolarAPI usa una URL pública fija y no incluye datos personales. Las reglas de clasificación permanecen en la cuenta y quedan fuera de entrenamiento y telemetría.
 
