@@ -3899,6 +3899,12 @@ test("upload privado crea un único documento y un único intent durable", async
     payload: { documentIds: [documentId], employmentId: null },
   })).statusCode, 200);
   await pool.query("DELETE FROM employments WHERE id = $1 AND user_id = $2", [detectedEmploymentId, userId]);
+  // A canonical employer may already exist from a previous run. Restore the
+  // original name after exercising non-breaking-space matching, even if this
+  // user does not own the shared fixture and cannot remove it below.
+  await pool.query("UPDATE employers SET name = $2 WHERE id = $1 AND name = $2 || chr(160)", [
+    detectedEmployerId, detectedCanonicalEmployerName,
+  ]);
   await pool.query("DELETE FROM employers WHERE id = $1 AND created_by_user_id = $2", [detectedEmployerId, userId]);
 
   const correction = await app.inject({

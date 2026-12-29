@@ -119,7 +119,7 @@ docker compose --profile processing --env-file .env.example config --quiet
 git diff --check
 ~~~
 
-La prueba de integración requiere PostgreSQL, Redis y MinIO locales:
+La prueba de integración requiere PostgreSQL, Redis y MinIO locales. Compose construye MinIO para Linux AMD64 o ARM64 con los [binarios oficiales de la versión fijada](https://github.com/minio/minio/releases/tag/RELEASE.2025-06-13T11-33-47Z) y verifica su SHA-256 en el [Dockerfile local](scripts/minio/Dockerfile). El primer arranque necesita acceso a GitHub y a la imagen base de Alpine. Esta configuración se usa solo en desarrollo y CI.
 
 ~~~powershell
 npm run test:integration
