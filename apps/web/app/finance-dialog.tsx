@@ -21,7 +21,7 @@ function heading(editor: Editor) {
     case 'entry': return editor.pending ? 'Agregar pago pendiente' : editor.item ? 'Editar · ' + kinds[editor.kind] :
       editor.kind === 'expense' ? 'Agregar gasto' : editor.kind === 'income' ? 'Agregar ingreso' : kinds[editor.kind];
     case 'reserve': return editor.item?.reserved && !editor.item.released ? 'Editar reserva' : 'Reservar dinero';
-    case 'payment': return editor.payment ? 'Corregir operación' : ['income','refund'].includes(editor.items[0].kind) ? 'Registrar cobro' : 'Registrar pago';
+    case 'payment': return editor.rent ? editor.corrections ? 'Corregir pago de alquiler' : 'Pagar alquiler' : editor.payment ? 'Corregir operación' : ['income','refund'].includes(editor.items[0].kind) ? 'Registrar cobro' : 'Registrar pago';
     case 'account': return editor.account ? 'Editar cuenta' : editor.investment ? 'Agregar inversión' : 'Agregar cuenta';
     case 'balance': return 'Ajustar saldo';
     case 'transfer': return 'Transferir entre mis cuentas';
@@ -122,12 +122,18 @@ function RecordForm({ workspace, editor, form }: {
     case 'classify':
       return <Classify workspace={workspace} items={editor.items} form={form} />;
     case 'reverse':
+      if (editor.rentPayments) {
+        const payments = editor.rentPayments;
+        return form(() => ({ payments: payments.map(p => ({ ...p, reversed: true })) }),
+          <p>Se revierte el pago completo de alquiler de {payments.length} {payments.length === 1 ? 'concepto' : 'conceptos'}.
+            Los importes definitivos vuelven a quedar pendientes. Podés corregirlos desde cada concepto. Los adjuntos y el historial se conservan.</p>, 'Revertir pago de alquiler');
+      }
       return form(() => editor.payment ? { payments: [{ ...editor.payment, reversed: true }] } :
         { transfers: [{ ...editor.transfer!, reversed: true }] }, <p>El registro queda en el historial como revertido. Se vuelve a calcular el saldo sin esa operación. No se envía ninguna orden al banco.</p>, 'Revertir registro');
     case 'next': {
       const next = addMonths(period, 1);
-      const expenses = data.movements.filter(m => m.period === period && m.recurring && !m.cancelled && !(m.reservationOnly && m.released) && !data.movements.some(other =>
-        other.period === next && other.kind === m.kind && other.currency === m.currency && other.label === m.label && !other.cancelled));
+      const expenses = data.movements.filter(m => m.period === period && m.recurring && (!m.housing?.frequency || m.housing.frequency===1) && !m.cancelled && !(m.reservationOnly && m.released) && !data.movements.some(other =>
+        other.period === next && other.kind === m.kind && other.currency === m.currency && other.label === m.label && other.housing?.leaseId===m.housing?.leaseId && !other.cancelled));
       const budgets = data.budgets.filter(b => b.period === period && !b.archived && !data.budgets.some(other =>
         other.period === next && other.label === b.label && other.currency === b.currency && !other.archived));
       if (!expenses.length && !budgets.length) return <p>Sin pendientes para copiar. Marcá los movimientos recurrentes en “Más detalles” o creá un presupuesto en este período.</p>;
@@ -138,7 +144,8 @@ function RecordForm({ workspace, editor, form }: {
           id: id(), source: 'projection', period: next, label: m.label, currency: m.currency, amount: m.amount, kind: m.kind,
           reference: m.reference, referenceDate: m.referenceDate ?? m.date, certainty: m.amount === null ? 'unknown' : 'estimated',
           recurring: true, categoryId: m.categoryId, accountId: m.accountId, incomeType: m.incomeType, tags: m.tags,
-          ...(m.reservationOnly && m.amount ? { reservationOnly: true, reserved: m.amount, reserveAccountId: m.reserveAccountId } : {}), group: m.group, merchant: m.merchant, outsideBudget: m.outsideBudget, splits: m.splits,
+          ...(m.reservationOnly && m.amount ? { reservationOnly: true, reserved: m.amount, reserveAccountId: m.reserveAccountId } : {}), group: m.group, housing: m.housing && {leaseId:m.housing.leaseId,part:m.housing.part,joint:m.housing.joint,
+            frequency:m.housing.frequency,include:m.housing.include,provider:m.housing.provider,adjustment:m.housing.adjustment}, merchant: m.merchant, outsideBudget: m.outsideBudget, splits: m.splits,
         }));
         if (copies.length) changes.budgets = copies;
         if (movements.length) changes.movements = movements;

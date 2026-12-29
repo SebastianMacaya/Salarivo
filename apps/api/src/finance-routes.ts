@@ -4,7 +4,7 @@ import { ECONOMIC_SERIES_CODES } from "@salarivo/economic-data";
 import { emptyFinance, type FinanceData, type FinanceRecords } from "@salarivo/finance";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { applyChanges, collectionCount, FinanceError, parseCommand } from "./finance-validation.ts";
-import { publicBlueQuote } from "./finance-quote.ts";
+import { publicBlueQuote, publicLeaseIndex } from "./finance-quote.ts";
 
 type Options = {
   requireAuth(request: FastifyRequest): Promise<void>;
@@ -45,10 +45,10 @@ async function loadBook(client: PoolClient, userId: string, revision: number) {
   data.quotes = (await client.query<FinanceData["quotes"][number]>(`
     SELECT CASE WHEN series.code = $1 THEN 'fx' ELSE 'ipc' END AS type,
            to_char(obs.observation_date,'YYYY-MM-DD') AS date, obs.value::text AS value,
-           series.name AS source
+           series.name AS source, obs.fetched_at AS "queriedAt", obs.source_updated_at AS "publishedAt"
       FROM economic_series series
       JOIN LATERAL (
-        SELECT DISTINCT ON (observation_date) observation_date, value
+        SELECT DISTINCT ON (observation_date) observation_date, value, fetched_at, source_updated_at
           FROM economic_observations
          WHERE series_id = series.id AND observation_date <= (now() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
          ORDER BY observation_date DESC, revision DESC LIMIT 120
@@ -59,17 +59,24 @@ async function loadBook(client: PoolClient, userId: string, revision: number) {
   return data;
 }
 
-export function registerFinanceRoutes(app: FastifyInstance, { requireAuth, ApiError }: Options) {
-  const url = "/api/v1/finance";
-  async function requireBookOwner(request: FastifyRequest) {
+export function financeOwnerGuard({ requireAuth, ApiError }: Options) {
+  return async function requireBookOwner(request: FastifyRequest) {
     await requireAuth(request);
     // The session authorizes access. A second tab may have changed that
     // session since the user opened the form or selected a private file.
     if (request.headers["x-finance-owner"] !== request.authUser!.id) {
       throw new ApiError(409, "FINANCE_SESSION_CHANGED", "La sesión cambió. Recargá la página antes de continuar.");
     }
-  }
+  };
+}
+
+export function registerFinanceRoutes(app: FastifyInstance, { requireAuth, ApiError }: Options) {
+  const url = "/api/v1/finance";
+  const requireBookOwner = financeOwnerGuard({ requireAuth, ApiError });
   const blue = publicBlueQuote();
+  const leaseIndex = publicLeaseIndex();
+  app.get(url + "/quotes/icl", { preHandler: requireBookOwner, config: {rateLimit: {max:10,timeWindow:"1 minute"}} },
+    async () => ({data:await leaseIndex()}));
   app.get(url + "/quotes/blue", { preHandler: requireAuth, config: { rateLimit: { max: 10, timeWindow: "1 minute" } } },
     async () => {
       try { return { data: await blue() }; }

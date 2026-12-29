@@ -257,6 +257,12 @@ try {
   }
   if (!process.env.SALARIVO_ONLY_IMPORT && !process.env.SALARIVO_ONLY_SETTINGS) {
     const tools = {browser,visit,verifyWrites,click,input,change,submit,panel,layout,page,dialog,render,sample};
+    if (!scenario || scenario === 'lease-contract') await (await import('./finance-lease-contract-browser.mjs')).leaseContractChecks(tools);
+    if (!scenario || scenario === 'leases') await (await import('./finance-leases-browser.mjs')).leaseChecks(tools);
+    if (!scenario || scenario === 'lease-import') await (await import('./finance-lease-import-browser.mjs')).leaseImportScenarios(tools);
+    if (!scenario || scenario === 'lease-scenarios') await (await import('./finance-lease-scenarios-browser.mjs')).leaseScenarioChecks(tools);
+    if (!scenario || scenario === 'rent') await (await import('./finance-rent-browser.mjs')).rentScenarios(tools);
+    if (!scenario || scenario === 'attachments') await (await import('./finance-attachments-browser.mjs')).attachmentScenarios(tools);
     if (!scenario || scenario === 'habit-forms') await (await import('./finance-habit-forms-browser.mjs')).habitFormScenarios(tools);
     if (!scenario || scenario === 'habits') await (await import('./finance-habits-browser.mjs')).habitScenarios(tools);
     if (!scenario || scenario === 'habit-import') await (await import('./finance-habit-import-browser.mjs')).habitImportScenarios(tools);

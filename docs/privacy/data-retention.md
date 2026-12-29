@@ -32,7 +32,9 @@ El esquema conserva una política por cuenta y la copia al documento; el product
 | ExtractionRun | PostgreSQL | historial versionado mientras exista el dato estructurado |
 | UserCorrection | PostgreSQL | mientras exista el campo corregido o hasta borrado solicitado |
 | datos estructurados | PostgreSQL | hasta eliminación del documento/cuenta según elección |
-| libro financiero, hábitos, constancias de operación y versiones | PostgreSQL, `finance_books`, `finance_changes` y `finance_records` | hasta la eliminación de la cuenta, incluidas anulaciones, reversiones y referencias de conciliación |
+| libro financiero, alquileres, hábitos, constancias de operación y versiones | PostgreSQL, `finance_books`, `finance_changes` y `finance_records` | hasta la eliminación de la cuenta, incluidas anulaciones, reversiones y referencias de conciliación |
+| factura, comprobante o documentación de alquiler | storage privado y `finance_attachments` | el PDF validado queda disponible hasta que el titular elimine el adjunto o solicite la baja de cuenta |
+| lectura optativa de alquileres | PostgreSQL, `finance_attachment_suggestions` | líneas candidatas por página, indicador de lectura parcial y huella del PDF accesibles por 15 minutos como máximo desde su registro. La eliminación del adjunto borra estas sugerencias |
 | archivo local de importación financiera y vista previa | memoria del navegador | se descartan al cerrar la página o descartar la vista previa. El archivo elegido permanece bajo control del titular |
 | exportación local financiera CSV o JSON | dispositivo de la persona | la descarga persiste hasta que su titular la elimine |
 | audit event | PostgreSQL/archivo seguro | plazo aprobado, metadata no sensible |
@@ -55,6 +57,16 @@ Uploads vencidos y tombstones se reconcilian fuera del happy path. Producción d
 El artefacto reutilizable contiene texto Restricted derivado del documento. Usa una key opaca, checksum y el mismo boundary privado/cifrado del original; no tiene URL de descarga, no se devuelve en exportaciones técnicas y nunca se incluye en logs, métricas, traces o herramientas externas. La metadata se crea como `writeState=PENDING` antes del `PUT`. Sólo permite omitir extracción/OCR después de marcar el write `COMPLETED` y demostrar compatibilidad. `DELETE_AFTER_PROCESSING` lo elimina junto con el original.
 
 Series, observaciones y jobs económicos son datos globales sin vínculo a una cuenta. Eliminar un original, documento o usuario no los borra. No se persisten equivalentes USD, salarios ajustados ni otra cache materializada por liquidación; esas proyecciones desaparecen al eliminar su fuente salarial.
+
+## Adjuntos de Finanzas
+
+Un comprobante compartido por varios conceptos tiene una sola copia canónica. Anular un pago o archivar un contrato conserva la documentación del historial. Con una verificación reciente, el titular puede eliminar el archivo de todos esos conceptos sin alterar el libro. La recepción de un archivo y el guardado de las sugerencias revisadas tienen ciclos de vida independientes.
+
+La [migración 036](../../packages/database/migrations/036_finance_attachments.sql) agenda el borrado físico mediante tombstones. Cada autorización abierta conserva una reserva hasta que se confirme o caduque. Si se confirma, la clave temporal queda en limpieza hasta el vencimiento y la ventana de gracia. Si se abandona, se eliminan ambas claves por la posibilidad de una copia interrumpida. El rechazo tras los controles bloquea la descarga y agenda el borrado de la copia canónica. La ficha rechazada permanece visible y cuenta para la cuota de documentos hasta que el titular la quite.
+
+El servidor impide consultar sugerencias caducadas. El worker retira las filas vencidas en su ciclo de mantenimiento. Un retraso de mantenimiento puede demorar el borrado físico. La tabla de sugerencias es `UNLOGGED` y puede vaciarse tras una caída. Esta propiedad por sí sola no excluye los volcados lógicos. Las copias de respaldo deben excluir el contenido de esta tabla y el proceso de restauración debe respetar las supresiones solicitadas. Los valores que el titular ya confirmó conservan el historial del libro.
+
+Pedir la baja marca los adjuntos como eliminados y borra las sugerencias en la misma transacción. Antes de cerrar la baja el worker espera la limpieza durable de objetos y la liberación de las ejecuciones activas, incluido el análisis de adjuntos. Ante un fallo de limpieza del directorio temporal se mantiene el bloqueo. La política de permisos y descargas se detalla en [Seguridad de upload](../security/file-upload.md).
 
 ## Eliminar original
 

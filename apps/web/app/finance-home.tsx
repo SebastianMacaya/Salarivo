@@ -3,6 +3,9 @@ import { buenosAiresDate, cents, decimal, nextPayday, type Currency } from '@sal
 import { dateLabel, periodLabel, timestampLabel } from './format';
 import { MoneyValue, SensitiveValue, usePrivacyMode } from './privacy-mode';
 import { type Item, type Workspace } from './finance-controls';
+import { paymentRows } from './finance-rent';
+import { HousingHighlight } from './finance-lease-notices';
+import { mainLease } from './finance-housing';
 import { HabitHighlights } from './finance-habit-highlights';
 import { CurrencyChoice, needsCategory } from './finance-ledger';
 import styles from './finance.module.css';
@@ -131,16 +134,17 @@ function Availability({ currency, change, ...workspace }: Workspace & { currency
   </section>;
 }
 
-function Upcoming({ summary, navigate, open }: Workspace) {
+function Upcoming({ summary, navigate, open, rentals, data, currency }: Workspace & {currency:Currency}) {
   const { enabled: hidden } = usePrivacyMode();
-  const rows = summary.allItems.filter(m => pending(m) && m.included && m.kind !== 'income' && m.kind !== 'refund' && !m.historical && (!m.reservationOnly || !m.released))
+  const featured = mainLease(data);
+  const rows = paymentRows(summary.allItems.filter(m => !(featured && !hidden && m.currency===currency && m.housing?.leaseId===featured.id && m.housing.joint && m.period===summary.livePeriod) && pending(m) && m.included && m.kind !== 'income' && m.kind !== 'refund' && !m.historical && (!m.reservationOnly || !m.released)),rentals)
     .sort((a,b) => (a.due ?? '9999').localeCompare(b.due ?? '9999') || a.period.localeCompare(b.period));
   return <section className={'panel ' + ui.upcoming}>
     <div className={styles.line}><h2>Próximos pagos</h2><button className="text-button" onClick={() => navigate('commitments')}>Ver todos →</button></div>
     {!rows.length && <p className={styles.hint}>No hay pagos pendientes registrados.</p>}
     {rows.slice(0,3).map(m => <button className={styles.listButton} key={m.id}
-      onClick={() => !hidden && m.payable ? open({type:'payment',items:[m]}) : navigate('commitments',{ids:[m.id]})}>
-      <span><SensitiveValue value={m.label} /><small className={m.overdue ? styles.negative : ''}>
+      onClick={() => !hidden && m.payable ? open({type:'payment',items:rentals.byItem.get(m.id)?.pending ?? [m], rent:rentals.byItem.has(m.id)}) : navigate('commitments',{ids:[m.id]})}>
+      <span><SensitiveValue value={m.label} />{rentals.byItem.has(m.id) && ' · ' + periodLabel(m.period)}<small className={m.overdue ? styles.negative : ''}>
         {m.due ? m.overdue ? 'Vencido · ' + dateLabel(m.due) : m.due === summary.today ? 'Vence hoy' : 'Vence ' + dateLabel(m.due) : 'Sin fecha'}
         {m.reservedRemaining !== '0.00' && ' · Con reserva'}</small></span>
       <span>{m.amount === null || m.remaining === null ? 'Por confirmar' : <MoneyValue value={m.remaining} currency={m.currency} />}
@@ -150,7 +154,7 @@ function Upcoming({ summary, navigate, open }: Workspace) {
   </section>;
 }
 
-function Attention({ summary, navigate, data, open }: Workspace) {
+function Attention({ summary, navigate, data, open, rentals }: Workspace) {
   const { enabled: hidden } = usePrivacyMode();
   const [dismissed, setDismissed] = useState<string[]>([]);
   const tasks: {id:string; text:string; run:() => void}[] = [];
@@ -160,7 +164,7 @@ function Attention({ summary, navigate, data, open }: Workspace) {
   const uncertain = summary.todayItems.filter(m => m.certainty !== 'confirmed');
   const controls = summary.items.filter(m => !m.cancelled && m.kind === 'control' && !m.reconciled);
   const expected = summary.items.filter(m => m.kind === 'income' && pending(m));
-  const overdue = summary.allItems.filter(m => m.included && m.overdue && m.kind !== 'income');
+  const overdue = paymentRows(summary.allItems.filter(m => m.included && m.overdue && m.kind !== 'income'), rentals);
   const stale = summary.accounts.filter(a => !a.archived && (!a.at || daysBetween(buenosAiresDate(a.at),summary.today) >= 10));
   const review = data.balances.filter(b => b.treatment === 'review');
   if (unclassified) tasks.push({id:'classify', text: unclassified + (unclassified === 1 ? ' movimiento sin clasificar' : ' movimientos sin clasificar'),
@@ -199,7 +203,7 @@ export function Home(workspace: Workspace) {
       {!hidden && <QuickActions {...workspace} />}
       {!hidden && !data.accounts.some(a => !a.archived && a.currency === currency) && <button className="button primary" onClick={() => open({type:'account'})}>Agregar cuenta</button>}
     </div>
-    <div className={ui.side}><Upcoming {...workspace} /><Attention {...workspace} /></div>
+    <div className={ui.side}><HousingHighlight workspace={workspace} currency={currency}/><Upcoming {...workspace} currency={currency}/><Attention {...workspace} /></div>
     <div className={ui.secondary}>
     {!hidden && <HabitHighlights {...workspace} currency={currency} />}
     <section className="panel">

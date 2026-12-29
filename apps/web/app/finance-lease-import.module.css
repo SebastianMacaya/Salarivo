@@ -1,0 +1,20 @@
+.panel, .panel > div, .stack > *, .columns > *, .line { min-width: 0; overflow-wrap: anywhere; }
+.stack, .line, .field { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; }
+.stack { margin: 0; padding: 0; min-inline-size: 0; border: 0; }
+.stack p, .stack h3 { margin: 0; }
+.stack p, .stack small { line-height: 1.5; font-size: 14px; }
+.stack small { color: var(--muted); }
+.stack label { display: grid; gap: 6px; color: #39463f; font-size: 14px; font-weight: 700; }
+.stack input[type=file] { overflow: hidden; text-overflow: ellipsis; padding: 8px; }
+.stack textarea { width: 100%; min-width: 0; resize: vertical; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-size: 16px; padding: 10px; }
+.stack label.check { display: flex; gap: 10px; align-items: center; min-height: 44px; }
+.check input[type=checkbox] { width: 20px; height: 20px; min-height: 20px; flex: 0 0 20px; accent-color: var(--green); }
+.columns { display: grid; gap: 10px; grid-template-columns: minmax(0,1fr); }
+.line { padding: 14px; border: 1px solid var(--line); background: #f6f9f7; border-radius: 14px; }
+.field { gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.summary { display: grid; gap: 8px; padding: 10px; font-size: 14px; background: var(--green-soft); border-radius: 10px; }
+.summary span { display: flex; gap: 6px; justify-content: space-between; flex-wrap: wrap; }
+.overview { display: grid; gap: 4px; background: var(--green-dark); color: white; border-radius: 12px; padding: 14px; font-size: 14px; line-height: 1.4; }
+.overview > strong { font-size: clamp(22px, 5vw, 26px); }
+.overview > div { padding-top: 6px; margin-top: 4px; border-top: 1px solid rgb(255 255 255 / 30%); }
+@media (min-width: 480px) { .columns { grid-template-columns: repeat(2,minmax(0,1fr)); } }

@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import { buenosAiresDate, financeSummary } from '@salarivo/finance';
+import { id } from './fixtures.mjs';
+
+export async function leaseChecks({ browser, visit, verifyWrites, click, panel, layout, page, render, sample, change, input, submit }) {
+  const book=sample();
+  const period=book.movements[0].period;
+  const base={kind:'expense',period,group:'Vivienda',currency:'ARS',certainty:'estimated',due:buenosAiresDate()};
+  book.movements.push({...base,id:id(781),label:'Alquiler de ejemplo',amount:'730.00'},
+    {...base,id:id(782),label:'Servicios de prueba',amount:'55.00'},
+    {...base,id:id(783),label:'Expensas',amount:'15.00'});
+  const before=financeSummary(book,period).ARS;
+  const text=()=>browser.evaluate(page+'.innerText');
+  const fill=(name,value)=>change(page+'.querySelector("[name='+name+']")',value);
+  const awaitWrite=async revision=>{await browser.waitFor('window.__book.revision==='+revision);await render();};
+  await browser.viewport(390,844);
+  await visit(book);
+  await panel('leases');
+  await layout('lease-start',390,true);
+  assert.match(await text(),/Vincular sin duplicar/);
+  await fill('label','Departamento de prueba');
+  await fill('frequency','3');
+  await fill('index','ipc');
+  await fill('income','3200,00');
+  await click('Vincular sin duplicar');
+  await awaitWrite(1);
+  const linked=await browser.evaluate('window.__book');
+  assert.equal(linked.leases.length,1);
+  assert.equal(linked.movements.length,4);
+  assert.equal(linked.payments.length,0);
+  assert.equal(linked.leases[0].frequency,3);
+  assert.equal(linked.leases[0].estimated,true);
+  assert.equal(linked.leases[0].nextUpdate,undefined);
+  assert.equal(financeSummary(linked,period).ARS.available,before.available);
+  assert.equal(financeSummary(linked,period).ARS.projected,before.projected);
+  assert.match(await text(),/800,00/);
+  assert.match(await text(),/25,00/);
+  assert.match(await text(),/2\.400,00/);
+  assert.match(await text(),/7,50 de 30/);
+  for(const width of [360,390,430,768,1366,1920]) {
+    await browser.viewport(width,width<768?844:1010);
+    await layout('lease-dashboard',width,true);
+  }
+  await browser.viewport(390,844);
+  await click('Historial');
+  await click('Tabla');
+  await layout('lease-history',390,true);
+  await click('Mi vivienda');
+  await click('Separar dinero');
+  await click('Confirmar reserva');
+  await awaitWrite(2);
+  const held=financeSummary(await browser.evaluate('window.__book'),period).ARS;
+  assert.equal(held.reserved,'800.00');
+  assert.equal(held.available,before.available);
+  await click('Ya lo pagué');
+  await input('amount0','780,00');
+  await submit('Registrar pago');
+  await awaitWrite(3);
+  await verifyWrites(book);
+  const paid=financeSummary(book,period).ARS;
+  assert.equal(paid.reserved,'0.00');
+  assert.equal(paid.paid,'780.00');
+  assert.equal(paid.assets,'7924.55');
+  assert.equal(book.movements.length,4);
+  assert.match(await text(),/Pago de alquiler/);
+  await panel('summary');
+  assert.match(await text(),/Ver alquiler/);
+  await click('Ver alquiler');
+  await click('+ Agregar concepto');
+  await fill('label','Nueva provisión');
+  await fill('amount','31,21');
+  await click('Guardar concepto');
+  await awaitWrite(4);
+  assert.equal((await browser.evaluate('window.__book')).movements.at(-1).housing.joint,false);
+  await panel('movements');
+  await layout('lease-ledger',390,true);
+  await panel('leases');
+  await click('Cambiar referencia');
+  await fill('income','0');
+  await click('Guardar referencia');
+  assert.match(await text(),/mayor que cero/);
+  assert.equal(await browser.evaluate('window.__writes.length'),4);
+  await browser.evaluate('document.querySelector("[aria-label=\\"Ocultar importes\\"]").click()');
+  await render();
+  assert.doesNotMatch(await text(),/Departamento de prueba|730,00|800,00|3\.200,00/);
+  await browser.evaluate('document.querySelector("[aria-label=\\"Mostrar importes\\"]").click()');
+  await render();
+}

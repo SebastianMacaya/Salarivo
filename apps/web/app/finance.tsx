@@ -6,6 +6,9 @@ import { periodLabel } from './format';
 import { usePrivacyMode } from './privacy-mode';
 import { FinanceSettings } from './finance-settings';
 import { type Editor, type Filters, type Panel, type Workspace } from './finance-controls';
+import { FinanceAttachments, FinanceAttachmentsProvider, type AttachmentServices } from './finance-attachments';
+import { rentIndex } from './finance-rent';
+import { Leases } from './finance-leases';
 import { FinanceDialog } from './finance-dialog';
 import { Movements } from './finance-ledger';
 import { Habits } from './finance-habits';
@@ -21,7 +24,7 @@ import styles from './finance.module.css';
 const FinanceImport = lazy(() => import('./finance-import').then(m => ({ default: m.FinanceImport })));
 const panels: Record<Panel, string> = {
   summary: 'Resumen', movements: 'Movimientos', accounts: 'Cuentas', cards: 'Tarjetas',
-  loans: 'Préstamos', commitments: 'Compromisos', analysis: 'Análisis', plan: 'Proyecciones', habits: 'Hábitos', habitImport: 'Cargar lista', categories: 'Categorías', import: 'Importar', settings: 'Ajustes',
+  leases: 'Alquileres', loans: 'Préstamos', commitments: 'Compromisos', analysis: 'Análisis', plan: 'Proyecciones', habits: 'Hábitos', habitImport: 'Cargar lista', categories: 'Categorías', import: 'Importar', settings: 'Ajustes',
 };
 const sections = [
   ['summary', 'Hoy', 'M3 10 12 3l9 7v11h-7v-7h-4v7H3Z'],
@@ -30,18 +33,18 @@ const sections = [
   ['commitments', 'Pagos', 'M4 5h16v16H4zM8 3v4m8-4v4M4 10h16m-11 5 2 2 4-4'],
   ['analysis', 'Análisis', 'M3 21h18M6 17v-5m6 5V4m6 13V9'],
 ] as const;
-const payments: Panel[] = ['commitments','cards','loans'];
+const payments: Panel[] = ['commitments','cards','loans','leases'];
 const insights: Panel[] = ['analysis','habits','plan'];
 const currentPeriod = (data: FinanceData) => financialPeriod(buenosAiresDate(), data.settings);
-type Props = {
+type Props = AttachmentServices & {
   ownerId: string;
-  api: <T>(path: string, init?: RequestInit) => Promise<T>;
-  onBusyChange: (busy: boolean) => void;
   onUploadReceipt: () => void;
 };
 
 export default function Finance(props: Props) {
   const [data, setData] = useState<FinanceData>();
+  const [index,setIndex] = useState<{quotes:FinanceData['quotes'];pending:boolean}>();
+  const icl = data?.leases.some(lease=>lease.index==='icl' && !['ended','archived','terminated'].includes(lease.status));
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const { api: request, ownerId } = props;
@@ -52,17 +55,31 @@ export default function Finance(props: Props) {
     const controller = new AbortController();
     api<FinanceData>('/finance', { signal: controller.signal }).then(result => {
       if (!controller.signal.aborted) {
-        if (!Array.isArray(result.habits) || !Array.isArray(result.habitEvents)) { setFailed(true); return; }
+        if (!Array.isArray(result.leases) || !Array.isArray(result.habits) || !Array.isArray(result.habitEvents)) { setFailed(true); return; }
         setData(result);
       }
     }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
   }, [api, attempt]);
+  useEffect(()=>{
+    if(!icl) return;
+    const controller=new AbortController();
+    const update=()=>api<{quotes:FinanceData['quotes'];pending:boolean}>('/finance/quotes/icl',{signal:controller.signal})
+      .then(value=>{if(!controller.signal.aborted) setIndex(old=>value.pending && old ? {...old,pending:true}:value);})
+      .catch(()=>{if(!controller.signal.aborted) setIndex(old=>({quotes:old?.quotes??[],pending:true}));});
+    void update();
+    const timer=window.setInterval(()=>void update(),3600000);
+    return ()=>{window.clearInterval(timer);controller.abort();};
+  },[api,icl]);
+  const book=useMemo(()=>data && icl && index ? {...data,quotes:[...data.quotes,...index.quotes]}:data,[data,icl,index]);
   function refresh() {
     setFailed(false); setData(undefined); setAttempt(n => n + 1);
   }
 
-  return data ? <Board {...props} api={api} data={data} setData={setData} refresh={refresh} /> :
+  return book ? <FinanceAttachmentsProvider api={api} runSensitive={props.runSensitive} onBusyChange={props.onBusyChange}>
+    {icl&&index?.pending&&<p className="message warning">Actualización de ICL pendiente. Revisá las fechas o cargá los niveles a mano.</p>}
+    <Board {...props} api={api} data={book} setData={setData} refresh={refresh} />
+  </FinanceAttachmentsProvider> :
     <div className="page">
       <header className="page-header"><h1>Finanzas</h1></header>
       {failed ? <div className="message error" role="alert">No pudimos consultar tus finanzas. <button type="button" className="text-button" onClick={refresh}>Reintentar</button></div>
@@ -82,10 +99,12 @@ function Board({ data, api, onBusyChange, onUploadReceipt, setData, refresh }: P
   const [alert, setAlert] = useState('');
   const [stale, setStale] = useState(false);
   const [saved, setSaved] = useState('');
+  const [attach, setAttach] = useState<{movementIds?:string[]; paymentIds?:string[]; label:string}>();
   const [undo, setUndo] = useState<FinanceChanges>();
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const summary = useMemo(() => financeSummary(data, period), [data, period]);
+  const rentals = useMemo(() => rentIndex(summary.allItems, data.payments), [summary, data.payments]);
   const title = useRef<HTMLHeadingElement>(null);
 
   async function save(changes: FinanceChanges, message = 'Cambios guardados') {
@@ -113,6 +132,11 @@ function Board({ data, api, onBusyChange, onUploadReceipt, setData, refresh }: P
         movements: next.movements.filter(m => m.id === created.id).map(m => ({ ...m, cancelled: true })),
         payments: next.payments.filter(p => p.movementId === created.id && !p.reversed).map(p => ({ ...p, reversed: true })),
       } : undefined);
+      const paid = changes.payments?.filter(p => !p.reversed);
+      setAttach(paid?.length && (paid.length === 1 || paid.every(p => p.rent)) ?
+        {paymentIds:paid.map(p=>p.id), label:paid[0].rent ? 'pago de alquiler' : 'pago registrado'} :
+        created && !created.cancelled && changes.movements?.length === 1 && (editor?.type === 'entry' || editor?.type === 'reserve')
+          ? {movementIds:[created.id], label:created.label} : undefined);
       setSaved(message);
       return true;
     } catch (error) {
@@ -132,7 +156,7 @@ function Board({ data, api, onBusyChange, onUploadReceipt, setData, refresh }: P
 
   function changePeriod(value: string) {
     if (!/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(value)) return;
-    setPeriod(value); if (panel !== 'habits') setFilters({}); setSaved('');
+    setPeriod(value); if (panel !== 'habits') setFilters(panel==='leases' && filters.leaseId ? {leaseId:filters.leaseId} : {}); setSaved('');
   }
   function navigate(next: Panel, nextFilters: Filters = {}, nextPeriod = period) {
     if (next === 'import') setImportStarted(true);
@@ -148,7 +172,7 @@ function Board({ data, api, onBusyChange, onUploadReceipt, setData, refresh }: P
   }
   const group = panel === 'habitImport' ? insights : payments.includes(panel) ? payments : insights.includes(panel) ? insights : undefined;
   const timed = !['summary', 'accounts', 'commitments', 'categories'].includes(panel) && !(panel === 'movements' && filters.allPeriods);
-  const workspace: Workspace = { data, summary, period, save, busy, open, navigate };
+  const workspace: Workspace = { data, summary, period, save, busy, open, navigate, rentals };
   const controls = { data, period, save, busy: busy || stale };
   const problem = alert && <div className="message error" role="alert">{alert}{' '}
     {stale && <button type="button" className="text-button" onClick={refresh}>Actualizar datos</button>}</div>;
@@ -184,7 +208,7 @@ function Board({ data, api, onBusyChange, onUploadReceipt, setData, refresh }: P
     {timed && period !== summary.livePeriod && <button className="text-button" onClick={() => changePeriod(summary.livePeriod)}>Volver a {periodLabel(summary.livePeriod)}</button>}
     {hidden && <div className="message warning" role="status">Los importes están ocultos. Para editar, importar o exportar, activá “Mostrar importes”.</div>}
     {problem && !editor && problem}
-    {saved && <div role="status" className={styles.saved}>{saved && !hidden ? saved : 'Cambios guardados'}{undo && !hidden && <button className="text-button" onClick={() => void save(undo, 'Registro anulado')}>Deshacer</button>} <button type="button" className="icon-button" aria-label="Cerrar aviso" onClick={() => setSaved('')}>×</button></div>}
+    {saved && <div role="status" className={styles.saved}>{saved && !hidden ? saved : 'Cambios guardados'}{attach && !hidden && <FinanceAttachments {...attach} />}{undo && !hidden && <button className="text-button" onClick={() => void save(undo, 'Registro anulado')}>Deshacer</button>} <button type="button" className="icon-button" aria-label="Cerrar aviso" onClick={() => setSaved('')}>×</button></div>}
     <fieldset className={styles.body} disabled={busy || stale}>
       {panel === 'summary' && <Home {...workspace} />}
       {panel === 'movements' && !hidden && <QuickActions {...workspace} />}
@@ -193,6 +217,7 @@ function Board({ data, api, onBusyChange, onUploadReceipt, setData, refresh }: P
       {panel === 'movements' && <Movements key={period + JSON.stringify(filters)} {...workspace} filters={filters} onUploadReceipt={onUploadReceipt} />}
       {panel === 'accounts' && <Accounts {...workspace} focusId={filters.accountId} key={filters.accountId} />}
       {panel === 'cards' && <Cards {...workspace} />}
+      {panel === 'leases' && <Leases {...workspace} filters={filters} key={period+JSON.stringify(filters)}/>}
       {panel === 'loans' && <Loans {...workspace} />}
       {panel === 'habits' && <Habits {...workspace} filters={filters} key={filters.habitId} />}
       {panel === 'habitImport' && !hidden && <HabitImport {...workspace} filters={filters} />}

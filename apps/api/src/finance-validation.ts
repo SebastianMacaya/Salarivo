@@ -54,7 +54,47 @@ const habitLimit = fields({
   metric: oneOf("allocated", "deposits", "loss", "count"), window: oneOf("day", "week", "month", "period"),
   value: money, alerts: list(v => typeof v === "number" && [50, 80, 100, 101].includes(v), 4),
 });
+const leaseIndex = oneOf("ipc","icl","fixed","percent","manual","other");
+const leasePercent = match(/^-?\d{1,6}(?:\.\d{1,6})?$/);
+const rounding = optional(oneOf("cent","peso","up","down"));
+const frequency = optional(integer(1,120));
+const reference = optional(v => date(v) || period(v));
+const leaseSchema = fields({
+  ...meta, label, currency, currentAmount: positive, basePeriod: period, estimated: bool, primary: flag,
+  status: oneOf("active","future","ended","renewed","terminated","archived"), start: optional(date), end: optional(date),
+  duration: optional(integer(1,600)), initialAmount: optional(positive), dueDay: optional(integer(1,31)),
+  address: detail, city: detail, province: detail, country: detail, property: detail, agency: detail, landlord: detail,
+  contact: detail, guarantees: notes, administration: optional(money), commission: optional(money), penalties: notes,
+  notes, evidence: notes, index: leaseIndex, frequency, customIndex: detail, rate: optional(leasePercent), increment: optional(money),
+  nextUpdate: optional(date), referenceFrom: reference, referenceTo: reference, rounding, conditions: notes,
+  updates: optional(list(fields({
+    date, previous: positive, amount: positive, index: leaseIndex, from: reference, to: reference,
+    startValue: optional(rate), endValue: optional(rate), estimated: bool, source: detail, queriedAt: optional(at),
+    monthly: optional(list(fields({period,rate:leasePercent,estimated:flag}),120)), percent: optional(leasePercent),
+    notes, movementId: ref, rounding,
+  }), 600)),
+  alternatives: optional(list(fields({
+    id: uuid, label, rent: positive, fees: optional(money), services: optional(money), transport: optional(money),
+    other: optional(money), deposit: optional(money), commission: optional(money), guarantee: optional(money),
+    moving: optional(money), initial: optional(money), equipment: optional(money), frequency, index: optional(leaseIndex),
+    rate: optional(leasePercent), months: optional(integer(1,600)),
+  }), 50)),
+  deposit: optional(fields({amount:money,currency,date:optional(date),terms:notes,adjustment:notes,expected:optional(money),
+    returned:optional(money),deductions:optional(money),due:optional(date),status:optional(oneOf("held","claim","partial","returned","deducted"))})),
+  income: optional(fields({mode:oneOf("salary","receipt","three","six","usual","month","family","manual","future"),
+    amount:optional(positive),period:optional(period),extra:flag,target:optional(positive),scenarioId:ref})),
+  reserve: optional(fields({accountId:uuid,scope:oneOf("rent","fees","total","fixed","last","estimate"),
+    amount:optional(positive),margin:optional(money)})),
+  reminders: optional(list(fields({event:oneOf("rent","fees","service","update","index","invoice","renewal","end","deposit"),
+    days:integer(0,365)}),9)),
+});
+const housing = optional(fields({
+  leaseId:uuid,part:oneOf("rent","fee","service","other"),joint:bool,include:flag,frequency,statementKey:optional(sourceId),
+  provider:detail,billedFrom:optional(date),billedTo:optional(date),units:optional(match(/^\d{1,12}(?:\.\d{1,6})?$/)),
+  unit:detail,fixed:optional(money),variable:optional(money),taxes:optional(money),adjustment:detail,referencePeriod:optional(period),
+}));
 const schemas: Record<Collection, Validator> = {
+  leases: leaseSchema,
   habits: fields({
     ...meta, label, kind: oneOf("general", "gaming"), currency, categoryIds: optional(list(uuid, 100)),
     archived: flag, limits: optional(list(habitLimit, 16)), pauseUntil: optional(date), noDeposits: flag, repeatWarning: flag,
@@ -100,7 +140,7 @@ const schemas: Record<Collection, Validator> = {
   }),
   payments: fields({
     ...meta, movementId: uuid, accountId: uuid, amount: positive, at, reflected: flag, reversed: flag,
-    groupId: ref, debit: optional(positive), method: detail,
+    groupId: ref, rent: flag, debit: optional(positive), method: detail,
   }),
   transfers: fields({
     ...meta, fromId: uuid, toId: uuid, amount: positive, received: positive, at, reversed: flag,
@@ -118,7 +158,7 @@ const schemas: Record<Collection, Validator> = {
       source: detail, date: optional(date) }), 100),
   }),
   movements: fields({
-    ...meta, label, currency, period, amount: nullable(money), reference: optional(positive),
+    ...meta, housing, label, currency, period, amount: nullable(money), reference: optional(positive),
     kind: oneOf("income","expense","purchase","refund","statement","installment","loan","payoff","adjustment","control"),
     certainty: oneOf("estimated","unknown","confirmed"), date: optional(date), due: optional(date), dueMonth: optional(period),
     close: optional(date), excluded: flag, cancelled: flag, unbilled: flag, categoryId: ref, cardId: ref, loanId: ref,
@@ -267,6 +307,27 @@ function validateGraph(data: FinanceData, priorMovements: Map<string, Movement>,
   const payoffs = new Map<string, Movement>();
   const invalid = "El registro asociado no está disponible en tus finanzas.";
   check(data.settings.length <= 1);
+  const leases = index(data.leases);
+  check(data.leases.filter(l=>l.primary).length<=1, "Elegí una sola vivienda principal.");
+  for (const l of data.leases) {
+    check(!l.start || !l.end || l.start <= l.end,"Revisá la vigencia del contrato.");
+    if (l.income?.scenarioId) check(data.scenarios.some(s=>s.type==="salary" && s.id===l.income!.scenarioId && s.currency===l.currency),invalid);
+    if (l.reserve) {
+      check(accounts.get(l.reserve.accountId)?.currency === l.currency,invalid);
+      check(l.reserve.scope!=="fixed" || l.reserve.amount,"Indicá cuánto querés reservar.");
+    }
+    for (const update of l.updates ?? []) {
+      if (update.movementId) check(movements.get(update.movementId)?.housing?.leaseId===l.id,invalid);
+      unique(keys,"update:"+l.id+":"+update.date,"Ya hay un ajuste con esa fecha.");
+    }
+  }
+  for (const m of data.movements) {
+    const h = m.housing;
+    if (!h) continue;
+    check(leases.get(h.leaseId)?.currency===m.currency && m.kind==="expense" && !m.cardId && !m.loanId,invalid);
+    check(!h.billedFrom || !h.billedTo || h.billedFrom<=h.billedTo,"Revisá el período facturado.");
+    if (!m.cancelled && h.part==="rent") unique(keys,"lease:"+h.leaseId+":"+m.period,"Ese mes ya tiene un alquiler vinculado.");
+  }
   for (const account of data.accounts) {
     check(!account.investment || account.type === "investment", "Revisá el tipo de cuenta.");
     check(account.investment?.liquidity !== "locked" || account.investment.maturity, "Indicá el vencimiento de la inversión.");
@@ -393,9 +454,21 @@ function validateGraph(data: FinanceData, priorMovements: Map<string, Movement>,
   const paid = new Map<string, bigint>();
   const hasCut = new Set(data.balances.map(b => b.accountId));
   const settlementDates = new Map<string, string>();
+  // A joint rent payment has one source and one lifecycle, even after a label changes.
+  const groupedPayments = new Map<string, FinanceData["payments"][number]>();
   for (const p of data.payments) {
     const m = movements.get(p.movementId), a = accounts.get(p.accountId);
     check(m && a, invalid);
+    if (p.rent) check(p.groupId && m.kind === "expense" && !m.cardId && !p.debit, invalid);
+    if (p.groupId) {
+      const first = groupedPayments.get(p.groupId);
+      if (!first) groupedPayments.set(p.groupId, p);
+      else if (p.rent || first.rent) {
+        check(p.rent && first.rent && first.accountId === p.accountId && first.at === p.at &&
+          !!first.reflected === !!p.reflected && first.method === p.method && !!first.reversed === !!p.reversed,
+          "El pago del alquiler debe corregirse o revertirse completo.");
+      }
+    }
     if (p.reversed) continue;
     check(!m.cancelled && (["income","expense","loan","statement","payoff"].includes(m.kind)
       || (m.kind === "refund" && !m.cardId)) && m.amount, "Confirmá el importe del compromiso antes de registrar un pago.");

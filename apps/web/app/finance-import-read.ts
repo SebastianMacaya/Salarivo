@@ -55,7 +55,7 @@ export function extractFinancePdf(buffer: ArrayBuffer): ArrayBuffer {
   return buffer.slice(start, end);
 }
 
-async function readStatement(buffer: ArrayBuffer, signal: AbortSignal) {
+export async function readFinancePages(buffer: ArrayBuffer, signal: AbortSignal) {
   const [pdfjs, worker] = await Promise.all([
     import('pdfjs-dist'),
     import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
@@ -107,14 +107,18 @@ async function readStatement(buffer: ArrayBuffer, signal: AbortSignal) {
     }
     signal.throwIfAborted();
     if (!pages.some(page => page.length)) throw new Error('NO_TEXT');
-    const preview = statementLines(pages);
-    if (preview.lines.length > importLimits.rows) throw new Error('PDF_TOO_LARGE');
-    return preview;
+    return pages;
   } finally {
     window.clearTimeout(timer);
     signal.removeEventListener('abort', stop);
     stop();
   }
+}
+
+async function readStatement(buffer: ArrayBuffer, signal: AbortSignal) {
+  const preview = statementLines(await readFinancePages(buffer, signal));
+  if (preview.lines.length > importLimits.rows) throw new Error('PDF_TOO_LARGE');
+  return preview;
 }
 
 export async function readFinanceFile(file: File, signal: AbortSignal) {

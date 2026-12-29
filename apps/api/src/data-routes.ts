@@ -34,6 +34,7 @@ import {
 import { sessionCookieName, tokenHash } from "./security.ts";
 import { lockValidStepUpSession } from "./session-assurance.ts";
 import { lockR2UploadCapacity } from "./r2-capacity.ts";
+import { registerFinanceAttachments } from "./finance-attachments.ts";
 import {
   enqueueReprocessing,
   enqueueReprocessingBatch,
@@ -364,9 +365,16 @@ const exportSections = [
       created_at AS "createdAt", updated_at AS "updatedAt",
       payload - ARRAY['accountId','reserveAccountId','cardId','fromId','toId','loanId','movementId','groupId',
         'planId','categoryId','budgetId','parentId','paymentId','sourceId','evidence','splits',
-        'habitId','categoryIds','transferId','sourceKey'] AS details,
+        'habitId','categoryIds','transferId','sourceKey','housing','updates','reserve','income','alternatives'] AS details,
+      (payload->'housing') - ARRAY['leaseId','statementKey'] AS housing,
+      (payload->'reserve') - 'accountId' AS reserve, (payload->'income') - 'scenarioId' AS income,
+      (SELECT jsonb_agg(item - 'id') FROM jsonb_array_elements(payload->'alternatives') item) AS alternatives,
+      (SELECT jsonb_agg(item - 'movementId') FROM jsonb_array_elements(payload->'updates') item) AS updates,
       (SELECT jsonb_agg(part - 'categoryId') FROM jsonb_array_elements(payload->'splits') part) AS splits
       FROM finance_records WHERE user_id = $1 ORDER BY revision, id`],
+  ["financeAttachments", `SELECT kind, status, size_bytes AS "sizeBytes", created_at AS "createdAt"
+      FROM finance_attachments WHERE user_id = $1 AND status IN ('PENDING','READY','REJECTED')
+      ORDER BY created_at, id`],
   ["privacyRequests", `SELECT operation_type AS "type", status,
       created_at AS "requestedAt", started_at AS "startedAt", completed_at AS "completedAt"
       FROM privacy_operations WHERE user_id = $1 ORDER BY created_at, id`],
@@ -1152,7 +1160,7 @@ function privacyExportStream(
       if (account.rowCount !== 1) throw new Error("EXPORT_ACCOUNT_NOT_FOUND");
       const row = account.rows[0];
       yield JSON.stringify({
-        format: "salarivo-user-export-v6",
+        format: "salarivo-user-export-v7",
         exportedAt: new Date().toISOString(),
         account: {
           email: row.email,
@@ -1262,6 +1270,43 @@ export async function registerDataRoutes(app: FastifyInstance, options: Register
   if (options.provisionStorage) await storage.ensureBucket();
   app.addHook("onClose", async () => storage.destroy());
 
+  // Both upload paths lock the same user row before checking aggregate quotas.
+  async function checkCapacity(client: PoolClient, userId: string, count: number, bytes: number) {
+    const usage = await client.query(
+      `WITH active_files AS (
+         SELECT CASE WHEN status = 'REJECTED' THEN 0 ELSE size_bytes END AS size_bytes
+           FROM finance_attachments WHERE user_id = $1 AND status <> 'DELETED'
+       ) SELECT
+         (SELECT count(*) FROM documents
+           WHERE user_id = $1 AND deleted_at IS NULL)
+         +
+         (SELECT count(*) FROM import_batch_items item
+            JOIN import_batches batch ON batch.id = item.batch_id AND batch.user_id = item.user_id
+            LEFT JOIN documents document ON document.import_batch_item_id = item.id
+           WHERE item.user_id = $1 AND batch.status IN ('ACTIVE', 'PAUSED')
+             AND item.status IN ('PENDING_UPLOAD', 'UPLOADED', 'PROCESSING')
+             AND document.id IS NULL) + (SELECT count(*) FROM active_files) AS document_count,
+         (SELECT COALESCE(sum(size_bytes), 0) FROM documents
+           WHERE user_id = $1 AND deleted_at IS NULL AND original_deleted_at IS NULL)
+         +
+         (SELECT COALESCE(sum(item.expected_size_bytes), 0) FROM import_batch_items item
+            JOIN import_batches batch ON batch.id = item.batch_id AND batch.user_id = item.user_id
+            LEFT JOIN documents document ON document.import_batch_item_id = item.id
+           WHERE item.user_id = $1 AND batch.status IN ('ACTIVE', 'PAUSED')
+             AND item.status IN ('PENDING_UPLOAD', 'UPLOADED', 'PROCESSING')
+             AND document.id IS NULL) + (SELECT COALESCE(sum(size_bytes), 0) FROM active_files) AS storage_bytes`,
+      [userId],
+    );
+    if (Number(usage.rows[0].document_count) + count > config.maxUserDocuments) {
+      throw new ApiError(409, "USER_DOCUMENT_QUOTA_EXCEEDED", "Alcanzaste el límite de documentos de tu cuenta.");
+    }
+    if (Number(usage.rows[0].storage_bytes) + bytes > config.maxUserStorageBytes) {
+      throw new ApiError(413, "USER_STORAGE_QUOTA_EXCEEDED", "El lote supera el espacio disponible en tu cuenta.");
+    }
+  }
+
+  registerFinanceAttachments(app, { config, storage, requireAuth, ApiError, checkCapacity, audit });
+
   app.post<{ Body: ImportBody }>(
     "/api/v1/imports",
     {
@@ -1344,34 +1389,7 @@ export async function registerDataRoutes(app: FastifyInstance, options: Register
         if (Number(active.rows[0].count) >= config.maxActiveImportsPerUser) {
           throw new ApiError(409, "TOO_MANY_ACTIVE_IMPORTS", "Terminá un lote antes de iniciar otro.");
         }
-        const usage = await client.query(
-          `SELECT
-             (SELECT count(*) FROM documents
-               WHERE user_id = $1 AND deleted_at IS NULL)
-             +
-             (SELECT count(*) FROM import_batch_items item
-                JOIN import_batches batch ON batch.id = item.batch_id AND batch.user_id = item.user_id
-                LEFT JOIN documents document ON document.import_batch_item_id = item.id
-               WHERE item.user_id = $1 AND batch.status IN ('ACTIVE', 'PAUSED')
-                 AND item.status IN ('PENDING_UPLOAD', 'UPLOADED', 'PROCESSING')
-                 AND document.id IS NULL) AS document_count,
-             (SELECT COALESCE(sum(size_bytes), 0) FROM documents
-               WHERE user_id = $1 AND deleted_at IS NULL AND original_deleted_at IS NULL)
-             +
-             (SELECT COALESCE(sum(item.expected_size_bytes), 0) FROM import_batch_items item
-                JOIN import_batches batch ON batch.id = item.batch_id AND batch.user_id = item.user_id
-                LEFT JOIN documents document ON document.import_batch_item_id = item.id
-               WHERE item.user_id = $1 AND batch.status IN ('ACTIVE', 'PAUSED')
-                 AND item.status IN ('PENDING_UPLOAD', 'UPLOADED', 'PROCESSING')
-                 AND document.id IS NULL) AS storage_bytes`,
-          [request.authUser!.id],
-        );
-        if (Number(usage.rows[0].document_count) + normalized.length > config.maxUserDocuments) {
-          throw new ApiError(409, "USER_DOCUMENT_QUOTA_EXCEEDED", "Alcanzaste el límite de documentos de tu cuenta.");
-        }
-        if (Number(usage.rows[0].storage_bytes) + newBatchBytes > config.maxUserStorageBytes) {
-          throw new ApiError(413, "USER_STORAGE_QUOTA_EXCEEDED", "El lote supera el espacio disponible en tu cuenta.");
-        }
+        await checkCapacity(client, request.authUser!.id, normalized.length, newBatchBytes);
         for (const item of normalized) {
           if (item.employmentId) {
             const owned = await client.query(
@@ -4312,6 +4330,10 @@ export async function registerDataRoutes(app: FastifyInstance, options: Register
           [randomUUID(), operationId, tokenHash(receiptToken)],
         );
         await audit(client, request.authUser!.id, "ACCOUNT_DELETION_REQUESTED", "PRIVACY_OPERATION", operationId);
+        await client.query(
+          "UPDATE finance_attachments SET status = 'DELETED' WHERE user_id = $1 AND status <> 'DELETED'",
+          [request.authUser!.id],
+        );
         await client.query(
           `INSERT INTO storage_deletion_tombstones (
              id, user_id, canonical_object_key, incoming_object_key, upload_expires_at

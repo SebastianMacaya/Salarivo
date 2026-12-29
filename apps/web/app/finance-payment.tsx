@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { cents, decimal, financeSummary, type Account, type FinanceChanges, type FinanceData, type Movement, type Payment } from '@salarivo/finance';
-import { dateLabel, money } from './format';
+import { dateLabel, money, periodLabel } from './format';
+import { rentChanges, rentDistribution, rentPlan } from './finance-rent-payment';
 import { Check, categoryName, field, id, localTime, optionalAmount, readAmount, readTime, written, type Editor, type Item, type Workspace } from './finance-controls';
 import type { DialogBody } from './finance-entry';
 import styles from './finance.module.css';
@@ -53,24 +54,26 @@ function settlement(item: Item, original: Movement, part: Part, correction?: Pay
 
 // Apply the same cutoffs, reservations and budgets as the dashboard, including
 // when the payment is already reflected in a bank balance or changes currency.
-function preview(workspace: Workspace, item: Item, part: Part, correction: Payment | undefined, fields: FormData) {
+function preview(workspace: Workspace, items: Item[], fields: FormData,
+  build: (fields: FormData, makeId: () => string) => FinanceChanges) {
   const { data, period } = workspace;
-  const original = data.movements.find(m => m.id === item.id)!;
   const accountId = field(fields, 'account');
   if (!accountId) return;
   try {
-    const update = settlement(item, original, part, correction);
-    const payment: Payment = {
-      id: 'preview', accountId, movementId: item.id, at: readTime(fields, correction?.at),
-      amount: readAmount(fields), reflected: fields.has('reflected'), debit: optionalAmount(fields, 'debit'),
-    };
+    let next = 0;
+    const changes = build(fields, () => 'preview-' + next++);
+    const updates = new Map(changes.movements?.map(m => [m.id, m]));
+    const payments = new Map(data.payments.map(p => [p.id, p]));
+    for (const p of changes.payments!) payments.set(p.id, p);
+    const payment = changes.payments!.find(p => !p.reversed)!;
     const summary = financeSummary({
-      ...data, movements: update ? data.movements.map(m => m.id === item.id ? update : m) : data.movements,
-      payments: [...data.payments.filter(p => p.id !== correction?.id), payment],
+      ...data, movements: updates.size ? data.movements.map(m => updates.get(m.id) ?? m) : data.movements,
+      payments: [...payments.values()],
     }, period);
     const account = summary.accounts.find(a => a.id === accountId)!;
-    const result = summary.allItems.find(m => m.id === item.id)!;
-    return { account, result, available: summary[account.currency].available,
+    const ids = new Set(items.map(m => m.id));
+    const held = summary.allItems.reduce((sum, m) => ids.has(m.id) ? sum + cents(m.reservedRemaining) : sum, 0n);
+    return { account, reserved: decimal(held), available: summary[account.currency].available,
       reflected: !!payment.reflected || !!account.at && payment.at <= account.at };
   } catch { return; }
 }
@@ -79,7 +82,9 @@ export function PaymentForm({ editor, workspace, form, initialAmount, initialAcc
   editor: PaymentEditor; workspace: Workspace; form: DialogBody;
   initialAmount?: string; initialAccount?: string; back?: () => void;
 }) {
-  const { items, payment } = editor;
+  const { items } = editor;
+  const payment = editor.payment ?? editor.corrections?.[0];
+  const rent = editor.rent ? rentPlan(items, editor.corrections ?? (payment ? [payment] : [])) : undefined;
   const { data } = workspace;
   const first = items[0];
   const currency = first.currency;
@@ -94,7 +99,10 @@ export function PaymentForm({ editor, workspace, form, initialAmount, initialAcc
   });
   const account = accounts.find(a => a.id === selected);
   const cross = account && account.currency !== currency;
-  const [parts, setParts] = useState<Part[]>(() => items.map(it => ({
+  const [parts, setParts] = useState<Part[]>(() => rent ? [{
+    amount: initialAmount || rent.suggested.replace('.', ','), final: '',
+    choice: payment && rent.previous < rent.known ? 'partial' : 'full',
+  }] : items.map(it => ({
     amount: initialAmount || (payment?.amount ?? (it.amount === null && cents(it.reservedRemaining) > 0n
       ? it.reservedRemaining : it.remaining ?? it.reference ?? '')).replace('.', ','),
     choice: '', final: it.reference?.replace('.', ',') ?? '',
@@ -113,18 +121,29 @@ export function PaymentForm({ editor, workspace, form, initialAmount, initialAcc
   function update(index: number, patch: Partial<Part>) {
     setParts(parts.map((part, i) => i === index ? { ...part, ...patch } : part));
   }
-  function build(fields: FormData): FinanceChanges {
-    const groupId = payment?.groupId ?? (!single ? id() : undefined);
+  let allocation: ReturnType<typeof rentDistribution> | undefined;
+  let issue: string | undefined;
+  if (rent) {
+    try {
+      allocation = rentDistribution(rent, entered(parts[0].amount), parts[0].choice === 'partial', entered(parts[0].final));
+    } catch (error) { if (error instanceof Error) issue = error.message; }
+  }
+  function build(fields: FormData, makeId = id): FinanceChanges {
+    const common = { accountId: field(fields, 'account'), at: readTime(fields, payment?.at),
+      method: written(fields, 'method'), reflected: fields.has('reflected') };
+    if (rent) {
+      if (!allocation) throw new Error(issue ?? 'Revisá el monto del alquiler.');
+      return rentChanges(data, rent, allocation, common, makeId);
+    }
+    const groupId = payment?.groupId ?? (!single ? makeId() : undefined);
     const movements: Movement[] = [];
     const payments: Payment[] = payment ? [{ ...payment, reversed: true }] : [];
-    const time = readTime(fields, payment?.at);
     if (cross && cents(readAmount(fields, 'debit')) <= 0n) throw new Error('Indicá el débito real en pesos.');
     items.forEach((it, i) => {
       const original = data.movements.find(m => m.id === it.id)!;
       const changed = settlement(it, original, parts[i], payment);
       if (changed) movements.push(changed);
-      payments.push({ id: id(), groupId, accountId: field(fields, 'account'), at: time, movementId: it.id,
-        method: written(fields, 'method'), reflected: fields.has('reflected'), debit: optionalAmount(fields, 'debit'),
+      payments.push({ ...common, id: makeId(), groupId, movementId: it.id, debit: optionalAmount(fields, 'debit'),
         amount: readAmount(fields, 'amount' + i) });
     });
     return movements.length ? { payments, movements } : { payments };
@@ -134,12 +153,13 @@ export function PaymentForm({ editor, workspace, form, initialAmount, initialAcc
   draft.set('account', selected);
   draft.set('at', at);
   if (useNow) draft.set('useNow', '1');
-  draft.set('amount', parts[0].amount);
+  draft.set('amount0', parts[0].amount);
   if (reflected && hasBalance) draft.set('reflected', 'on');
   if (cross) draft.set('debit', debit);
-  const after = single && (!cross || debit) ? preview(workspace, first, parts[0], payment, draft) : undefined;
-  const { difference, partial } = paymentDetails(first, parts[0], payment);
-  const delta = difference && single && !payment ? money(decimal(difference < 0n ? -difference : difference), currency) : null;
+  const after = (single || rent) && (!cross || debit) ? preview(workspace, items, draft, build) : undefined;
+  const { difference, partial } = rent ? { difference: allocation?.difference ?? null, partial: parts[0].choice === 'partial' }
+    : paymentDetails(first, parts[0], payment);
+  const delta = difference && (single || rent) && !payment ? money(decimal(difference < 0n ? -difference : difference), currency) : null;
   const current = workspace.summary[currency].available;
   const returned = !income && difference !== null && difference < 0n && after?.available && !cross && current &&
     cents(after.available) - cents(current) === -difference;
@@ -151,7 +171,40 @@ export function PaymentForm({ editor, workspace, form, initialAmount, initialAcc
     {useNow && <input type="hidden" name="useNow" value="1" />}
     {back && <div><button type="button" className="text-button" onClick={back}>← Volver al gasto</button>
       <small>Vas a registrar el pago de esta reserva. Se conservan los datos del compromiso sin crear otro gasto.</small></div>}
-    {items.map((it, i) => {
+    {rent ? <div className={styles.stack}>
+      <div><strong>{workspace.rentals.byItem.get(first.id)?.label ?? 'Alquiler'} · {periodLabel(first.period)}</strong>
+        {single && <small>{first.label}</small>}
+        <small>{rent.missing ? 'Falta confirmar el total' :
+          (items.some(it => it.certainty !== 'confirmed') ? 'Estimación pendiente' : 'Pendiente antes de este pago') +
+          ' · ' + money(decimal(rent.known), currency)}</small>
+        {items.some(it => cents(it.reservedRemaining) > 0n) && <small>Dinero reservado · {money(decimal(
+          items.reduce((sum, item) => sum + cents(item.reservedRemaining), 0n)), currency)}</small>}
+      </div>
+      <label>¿Cuánto terminaste pagando?
+        <input name="amount0" inputMode="decimal" required maxLength={26} placeholder="0,00"
+          value={parts[0].amount} onChange={e => update(0, { amount: e.target.value })} />
+      </label>
+      <label>Tipo de pago
+        <select name="total0" value={parts[0].choice} onChange={e => update(0, { choice: e.target.value })}>
+          <option value="full">Pago total · queda saldado</option>
+          <option value="partial">Pago parcial · queda un resto pendiente</option>
+        </select>
+      </label>
+      {partial && rent.missing === 1 && <label>Total a pagar antes de este pago
+        <input name="final0" inputMode="decimal" required maxLength={26} placeholder="0,00"
+          value={parts[0].final} onChange={e => update(0, { final: e.target.value })} />
+      </label>}
+      {issue && <small>{issue}</small>}
+      {partial && allocation && <small>Quedan pendientes {money(decimal(allocation.pending), currency)}</small>}
+      {!single && <details className={styles.extra}>
+        <summary>Distribución del pago · {items.length} conceptos</summary>
+        <small>El pago se reparte en proporción a los importes pendientes. Si falta un solo importe, se calcula por diferencia.</small>
+        {rent.lines.map(({ item, owed }, i) => <div key={item.id} className={styles.line}>
+          <span>{item.label}<small>{owed === null ? 'Por confirmar' : 'Previsto · ' + money(decimal(owed), currency)}</small></span>
+          {allocation && <strong>{money(decimal(allocation.amounts[i]), currency)}</strong>}
+        </div>)}
+      </details>}
+    </div> : items.map((it, i) => {
       const part = parts[i];
       const details = paymentDetails(it, part, payment);
       return <div key={it.id} className={styles.stack}>
@@ -202,7 +255,7 @@ export function PaymentForm({ editor, workspace, form, initialAmount, initialAcc
       {message && <strong>{message}</strong>}
       {after.reflected && <p>El saldo ya incluye esta operación.</p>}
       <div className={styles.line}>Saldo de la cuenta<strong>{after.account.amount === null ? 'Sin saldo inicial' : money(after.account.amount, after.account.currency)}</strong></div>
-      {cents(first.reservedRemaining) > 0n && <div className={styles.line}>Reserva pendiente<strong>{money(after.result.reservedRemaining, currency)}</strong></div>}
+      {items.some(it => cents(it.reservedRemaining) > 0n) && <div className={styles.line}>Reserva pendiente<strong>{money(after.reserved, currency)}</strong></div>}
       {after.available !== null && <div className={styles.line}>Disponible estimado<strong>{money(after.available, after.account.currency)}</strong></div>}
       {partial && first.certainty === 'estimated' && income && <small>El total estimado queda confirmado.</small>}
     </div>}

@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { addMonths, buenosAiresDate, financeSummary } from '@salarivo/finance';
+import { id } from './fixtures.mjs';
+
+export async function leaseContractChecks({ browser, visit, verifyWrites, click, change, panel, layout, page, render, sample }) {
+  const book = sample();
+  const month = buenosAiresDate().slice(0,7);
+  const state = () => browser.evaluate('window.__book');
+  const owner = { id:id(246), label:'Vivienda de prueba', primary:true, status:'active', currency:'ARS', index:'manual',
+    estimated:false, currentAmount:'305.20', basePeriod:month, evidence:'Referencia de prueba\nPágina 1' };
+  book.leases.push(owner);
+  const before = financeSummary(book,month).ARS;
+  await browser.viewport(360,820);
+  await visit(book);
+  await panel('leases');
+  await click('Contrato');
+  const contract = page + '.querySelector("[aria-label=\\"Ficha del contrato\\"]")';
+  const text = () => browser.evaluate(contract + '.innerText');
+  const field = (name,value) => change(contract+'.querySelector("[name='+name+']")',value);
+  const save = async (button,revision) => {
+    await click(button,contract);
+    await browser.waitFor('window.__book.revision===' + revision);
+    await render();
+  };
+  assert.match(await text(), /Fin pendiente/);
+  await click('Editar contrato',contract);
+  await field('start', addMonths(month,-1)+'-01');
+  await field('end', addMonths(month,-3)+'-01');
+  await click('Guardar contrato',contract);
+  assert.match(await text(), /El inicio no puede/);
+  assert.equal((await state()).revision,0);
+  await field('end', addMonths(month,11)+'-01');
+  await field('dueDay','8');
+  await click('Actualizaciones del alquiler',contract);
+  await field('index','percent');
+  await field('rate','1,652');
+  await field('frequency','3');
+  await field('nextUpdate',addMonths(month,2)+'-01');
+  await click('Garantías, costos y observaciones',contract);
+  const references = contract + '.querySelector("textarea[name=evidence]")';
+  assert.equal(await browser.evaluate(references+'.value'), owner.evidence);
+  await browser.evaluate(references+'.value="Página 1"');
+  await layout('lease-contract-edit',360,true);
+  await save('Guardar contrato',1);
+  assert.equal((await state()).leases[0].rate,'1.652');
+  assert.equal((await state()).leases[0].evidence,'Página 1');
+  assert.match(await text(), /% del plazo transcurrido/);
+  await click('Registrar depósito',contract);
+  await field('currency','USD');
+  await field('amount','48,11');
+  await field('status','claim');
+  await save('Guardar depósito',2);
+  assert.deepEqual((await state()).leases[0].deposit,{amount:'48.11',currency:'USD',status:'claim'});
+  assert.match(await text(), /Por confirmar/);
+  await click('Configurar avisos',contract);
+  await field('end','60');
+  await field('rent','0');
+  await save('Guardar avisos',3);
+  assert.deepEqual((await state()).leases[0].reminders,[{event:'rent',days:0},{event:'end',days:60}]);
+  for (const width of [360,390,430,768,1366,1920]) {
+    await browser.viewport(width, width<768 ? 844 : 1000);
+    await render();
+    await layout('lease-contract',width,[360,1366].includes(width));
+  }
+  const first = (await state()).leases[0];
+  await click('Renovar contrato',contract);
+  await field('currentAmount','337,29');
+  await field('basePeriod',addMonths(month,12));
+  await save('Crear renovación',4);
+  const after = await state();
+  assert.equal(after.leases.length,2);
+  assert.deepEqual(after.leases[0],first);
+  assert.equal(after.leases[1].status,'future');
+  assert.equal(after.leases[1].primary,false);
+  assert.equal(after.leases[1].currentAmount,'337.29');
+  assert.ok(!after.leases[1].deposit && !after.leases[1].updates && !after.leases[1].reminders && !after.leases[1].evidence);
+  assert.equal(after.movements.length,book.movements.length);
+  assert.equal(after.payments.length,book.payments.length);
+  assert.equal(financeSummary(after,month).ARS.available,before.available);
+  await verifyWrites(book);
+}

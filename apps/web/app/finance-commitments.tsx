@@ -1,3 +1,6 @@
+import { FinanceAttachments } from './finance-attachments';
+import { paymentRows } from './finance-rent';
+import { RentalRow } from './finance-rental';
 import { useState } from 'react';
 import { cents, decimal, isCardLine, nextPayday, type Currency, type Movement } from '@salarivo/finance';
 import { dateLabel, money, periodLabel } from './format';
@@ -27,12 +30,14 @@ export function Commitments(workspace: Workspace & { filters: Filters }) {
   const payday = nextPayday(data, today);
   const week = new Date(Date.parse(today) + 7 * 86400000).toISOString().slice(0, 10);
   const ids = filters.ids && new Set(filters.ids);
-  const rows = summary.allItems.filter(m => pending(m) && (!ids || ids.has(m.id))
+  const matched = summary.allItems.filter(m => pending(m) && (!ids || ids.has(m.id))
     && (!filters.accountId || (m.reserveAccountId ?? m.accountId) === filters.accountId)
     && (!filters.currency || m.currency === filters.currency) && (!filters.cardId || m.cardId === filters.cardId)
     && (!filters.kind || m.kind === filters.kind)
     && (filters.status !== 'reserved' || hasReserve(m)) && (filters.status !== 'overdue' || m.overdue)
     && (filters.status !== 'estimated' || m.certainty !== 'confirmed'));
+  const rows = paymentRows(matched,workspace.rentals);
+  const matches = new Set(matched.map(m=>m.id));
   const groups = ['Vencidos', 'Hoy', 'Próximos siete días', 'Antes del próximo cobro', 'Más adelante', 'Sin fecha confirmada']
     .map(label => ({ label, items: [] as Item[] }));
   for (const m of rows) {
@@ -60,7 +65,13 @@ export function Commitments(workspace: Workspace & { filters: Filters }) {
         if (!shown.length) return null;
         return <section key={label} className={ui.group}>
           <h3>{label} · {items.length}</h3>
-          {shown.map(item => <Commitment key={item.id} workspace={workspace} item={item} />)}
+          {shown.map(item => {
+            const group = workspace.rentals.byItem.get(item.id);
+            return group ? <RentalRow key={item.id} group={group} workspace={workspace}
+              filtered={group.pending.some(m=>!matches.has(m.id))}>
+              {group.items.map(m=><Commitment key={m.id} workspace={workspace} item={m} grouped />)}
+            </RentalRow> : <Commitment key={item.id} workspace={workspace} item={item} />;
+          })}
         </section>;
       })}
       {rows.length > limit && <button className="button secondary" onClick={() => setLimit(limit + 30)}>Ver más pagos</button>}
@@ -68,7 +79,7 @@ export function Commitments(workspace: Workspace & { filters: Filters }) {
   </>;
 }
 
-function Commitment({ workspace: { data, open, navigate }, item: m }: { workspace: Workspace; item: Item }) {
+function Commitment({ workspace: { data, open, navigate }, item: m, grouped }: { workspace: Workspace; item: Item; grouped?:boolean }) {
   const { enabled: hidden } = usePrivacyMode();
   const original = data.movements.find(row => row.id === m.id)!;
   const reserve = hasReserve(m);
@@ -83,7 +94,7 @@ function Commitment({ workspace: { data, open, navigate }, item: m }: { workspac
     <div>
       <div className={styles.line}>
         <strong><SensitiveValue value={m.label} />{m.installment && ' · ' + m.installment + '/' + m.total}</strong>
-        <strong>{m.amount === null ? m.currency + ' · A confirmar' : amount(m.remaining)}</strong>
+        <strong>{m.amount === null ? m.currency + ' · A confirmar' : amount(m.status==='paid' ? m.amount : m.remaining)}</strong>
       </div>
       <small className={m.overdue ? styles.negative : ''}>
         {m.due ? (m.overdue ? 'Venció el ' : 'Vence el ') + dateLabel(m.due) : m.dueMonth ? periodLabel(m.dueMonth) : 'Sin vencimiento'}
@@ -91,6 +102,7 @@ function Commitment({ workspace: { data, open, navigate }, item: m }: { workspac
       </small>
       {m.amount === null && (m.reference ? <small>Referencia {amount(m.reference)}</small> :
         loan?.lastPaid && <small>Última cuota pagada {amount(loan.lastPaid)}</small>)}
+      {m.status==='paid' && <small>Pagado {amount(m.paid)}</small>}
       {m.status === 'partial' && <small>Ya pagaste {amount(m.paid)} de {amount(m.amount)}</small>}
       {cardLine && <small>Se paga con el resumen de la tarjeta.</small>}
       {m.reason && <small>{m.reason}</small>}
@@ -101,9 +113,10 @@ function Commitment({ workspace: { data, open, navigate }, item: m }: { workspac
       {reserve && uncovered !== null && (uncovered > 0n ? <small>Falta reservar {amount(decimal(uncovered))}</small> : <small>Pago cubierto</small>)}
     </div>
     {!hidden && <div className={styles.actions}>
-      {!cardLine && <button className="button compact" onClick={() => open({ type: 'payment', items: [m] })}>Ya lo pagué</button>}
+      <FinanceAttachments movementIds={[m.id]} label={m.label} />
+      {!cardLine && !grouped && <button className="button compact" onClick={() => open({ type: 'payment', items: [m] })}>Ya lo pagué</button>}
       {m.amount === null && <button className="text-button" onClick={edit}>Actualizar importe</button>}
-      {canReserve(m) && <button className="text-button" onClick={() => open({ type: 'reserve', item: original })}>{reserve ? 'Editar reserva' : 'Reservar dinero'}</button>}
+      {canReserve(m) && m.status!=='paid' && <button className="text-button" onClick={() => open({ type: 'reserve', item: original })}>{reserve ? 'Editar reserva' : 'Reservar dinero'}</button>}
     </div>}
     <details className={styles.extra}>
       <summary>Ver detalle</summary>

@@ -19,7 +19,13 @@ Son `Restricted` los saldos, ajustes, ingresos, consumos, tarjetas, préstamos, 
 
 El navegador lee Excel y resúmenes Visa locales para revisión, sin enviarlos al OCR salarial. La API recibe los registros elegidos y su procedencia para conciliación. La consulta opcional de DolarAPI usa una URL pública fija y no incluye datos personales. Las reglas de clasificación permanecen en la cuenta y quedan fuera de entrenamiento y telemetría.
 
-El [ADR 0021](../adr/0021-personal-finance.md) identifica la diferencia entre este tratamiento y el alcance documentado en los textos 1.1. Queda pendiente la revisión por el responsable. No se modifica la evidencia de aceptación existente.
+También son `Restricted` los contratos de alquiler, ubicación, partes y contactos, condiciones económicas, depósitos, garantías, ajustes, vencimientos, liquidaciones, referencias documentales y recordatorios. Los registros confirmados y su historial pertenecen al titular. Las direcciones y contactos pueden involucrar a terceros. Se deben limitar a lo necesario.
+
+Adjuntar un archivo es una acción independiente de escribir una referencia. La API acepta el PDF de la factura, comprobante o documentación vinculada al contrato mediante una autorización de subida a storage privado. La web puede convertir una foto en un PDF antes de subirlo. Se conserva el PDF resultante sin el nombre del archivo fuente. Cada versión del libro mantiene su ciclo de vida separado del archivo.
+
+Para leer un contrato o liquidación, la web puede obtener sugerencias del PDF digital local. A pedido del titular también puede adjuntarlo y solicitar lectura en el worker con herramientas locales. La selección de líneas es heurística y puede contener información privada. Las líneas candidatas, su número de página, la huella y las marcas de lectura parcial son datos restringidos. Las [reglas de retención](data-retention.md) limitan su acceso a 15 minutos. La exportación de privacidad v7 incluye el tipo, estado, tamaño y fecha de los adjuntos confirmados, sin binarios, claves de storage, URLs o líneas temporales. La información que se confirmó como parte del libro se exporta por separado con sus versiones.
+
+Los ADR [0021](../adr/0021-personal-finance.md) y [0022](../adr/0022-finance-attachments.md) identifican la diferencia entre este tratamiento y el alcance documentado en los textos 1.1. Queda pendiente la revisión por el responsable. No se modifica la evidencia de aceptación existente.
 
 ## Minimización
 

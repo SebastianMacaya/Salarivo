@@ -152,10 +152,11 @@ function AccountRow({ workspace: { open, summary, navigate }, account, cuts, cur
   </article>;
 }
 
-function CashHistory({ data, summary, open, navigate }: Workspace) {
+function CashHistory({ data, summary, open, navigate, rentals }: Workspace) {
   const { enabled: hidden } = usePrivacyMode();
   const account = (id: string) => data.accounts.find(a => a.id === id);
   const payments = currencies.flatMap(c => cashStatistics(data, summary, c).flows)
+    .filter(p=>!p.rent || rentals.byPayment.get(p.groupId!)?.[0]?.id===p.id)
     .sort((a, b) => b.at.localeCompare(a.at));
   const [limit, setLimit] = useState(25);
   return <>
@@ -163,10 +164,11 @@ function CashHistory({ data, summary, open, navigate }: Workspace) {
       <summary>Cobros y pagos · {periodLabel(summary.period)}</summary>
       {payments.slice(0, limit).map(p => {
         const movement = data.movements.find(m => m.id === p.movementId)!;
+        const batch = p.rent && p.groupId ? rentals.byPayment.get(p.groupId) : undefined;
         const a = account(p.accountId)!;
-        return <button key={p.id} type="button" className={styles.listButton} onClick={() => navigate('movements', { ids: [movement.id] }, movement.period)}>
-          <span><SensitiveValue value={movement.label} /><small><SensitiveValue value={a.label} /> · {timestampLabel(p.at)}{p.reflected && ' · Ya incluido en saldo'}</small></span>
-          <span>{movement.kind === 'income' ? 'Cobro' : movement.kind === 'refund' ? 'Reintegro' : 'Pago'} · <MoneyValue value={p.debit ?? p.amount} currency={a.currency} /></span>
+        return <button key={p.id} type="button" className={styles.listButton} onClick={() => navigate('movements', { ids: batch?.map(x=>x.movementId) ?? [movement.id] }, movement.period)}>
+          <span><SensitiveValue value={batch ? "Alquiler" : movement.label} /><small><SensitiveValue value={a.label} /> · {timestampLabel(p.at)}{p.reflected && ' · Ya incluido en saldo'}</small></span>
+          <span>{movement.kind === 'income' ? 'Cobro' : movement.kind === 'refund' ? 'Reintegro' : 'Pago'} · <MoneyValue value={batch ? decimal(batch.reduce((sum,x)=>sum+cents(x.amount),0n)) : p.debit ?? p.amount} currency={a.currency} /></span>
         </button>;
       })}
       {payments.length > limit && <button className="button secondary" onClick={() => setLimit(limit + 25)}>Ver más</button>}

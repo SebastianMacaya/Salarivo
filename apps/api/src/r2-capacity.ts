@@ -47,10 +47,13 @@ export async function lockR2PhysicalStorageBytes(client: PoolClient): Promise<bi
            WHERE tombstone.incoming_object_key = session.object_key
               OR tombstone.canonical_object_key = session.object_key
         )
+     ), finance_reservations AS (
+       SELECT COALESCE(sum(size_bytes * CASE WHEN status = 'OPEN' THEN 2 ELSE 1 END), 0) AS bytes
+         FROM finance_attachments WHERE status IN ('OPEN','PENDING','READY')
      ), deletion_reservations AS (
        SELECT COALESCE(sum(
          -- FK rows may be gone; use the historical validator ceiling, never a mutable env limit.
-         COALESCE(document.size_bytes, session.expected_size_bytes, $1::bigint)
+         COALESCE(tombstone.finance_size_bytes, document.size_bytes, session.expected_size_bytes, $1::bigint)
          * CASE
              WHEN tombstone.canonical_object_key = tombstone.incoming_object_key THEN 1
              ELSE 2
@@ -63,9 +66,9 @@ export async function lockR2PhysicalStorageBytes(client: PoolClient): Promise<bi
            ON session.object_key = tombstone.incoming_object_key
            OR session.object_key = tombstone.canonical_object_key
      )
-     SELECT (live_documents.bytes + session_reservations.bytes + deletion_reservations.bytes)::text
+     SELECT (live_documents.bytes + session_reservations.bytes + finance_reservations.bytes + deletion_reservations.bytes)::text
               AS physical_bytes
-       FROM live_documents, session_reservations, deletion_reservations`,
+       FROM live_documents, session_reservations, finance_reservations, deletion_reservations`,
     [R2_TOMBSTONE_FALLBACK_BYTES.toString()],
   );
   return BigInt(usage.rows[0]?.physical_bytes ?? R2_GLOBAL_STORAGE_CAP_BYTES.toString());

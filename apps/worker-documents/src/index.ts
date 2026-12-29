@@ -60,6 +60,7 @@ import {
 import { loadOcrConfig, runtimeEnvironment, type RuntimeEnvironment } from './environment.ts';
 import { DisabledOCRProvider, isOCRResult, MAX_OCR_RETRY_DELAY_MS, OCRProviderError, type OCRConfig, type OCRResult } from './ocr-provider.ts';
 import { ZaiGlmOcrProvider } from './zai-ocr-provider.ts';
+import { economicCandidates } from './finance-candidates.ts';
 import { ocrEvidence, orchestrateExtraction, type ExtractionLayout, type OCRTriggerReason } from './extraction-orchestrator.ts';
 import { fingerprintLayout } from './layout-fingerprint.ts';
 import { classifyDocumentCountry, resolveDocumentCountry, type ClassifiedDocumentCountry, type DocumentCountry,
@@ -366,7 +367,7 @@ async function runProcess(
 async function downloadObject(
   s3: S3Client,
   config: WorkerConfig,
-  document: DocumentRow,
+  document: Pick<DocumentRow, 'object_key' | 'size_bytes'>,
   targetPath: string,
 ): Promise<string> {
   const expectedSize = Number(document.size_bytes);
@@ -475,6 +476,98 @@ async function inspectActiveContent(path: string, config: WorkerConfig): Promise
   if (!/^0\s+embedded files?\s*$/im.test(attachments.stdout.trim())) {
     throw new WorkerError('DOCUMENT_EMBEDDED_FILE', false);
   }
+}
+
+// Receipts and invoices share the security gates, never the salary classifier,
+// external OCR, payroll jobs, deduplication or salary extraction artifacts.
+export async function processFinanceAttachment(s3: S3Client, config: WorkerConfig, previousOwner?: string) {
+  const claim = randomUUID();
+  const file = await withTransaction(async db => {
+    const candidate = await db.query<Pick<DocumentRow, 'id' | 'user_id' | 'size_bytes' | 'object_key'> & { attempt: number; read_text: boolean }>(
+      `SELECT f.id, f.user_id, f.object_key, f.size_bytes, f.attempt,
+              (f.read_text AND f.kind IN ('contract','statement') AND cardinality(f.lease_ids) > 0) AS read_text
+         FROM finance_attachments f JOIN users u ON u.id = f.user_id AND u.status = 'ACTIVE'
+        WHERE f.status = 'PENDING' AND f.available_at <= now() AND f.attempt < 3
+          AND NOT EXISTS (SELECT 1 FROM finance_attachments g
+            WHERE g.user_id = f.user_id AND g.execution_owner IS NOT NULL)
+          AND (SELECT count(*) FROM processing_jobs j
+            WHERE j.user_id = f.user_id AND j.state = 'RUNNING') < $2
+        ORDER BY f.user_id IS NOT DISTINCT FROM $1::uuid, f.available_at, f.id
+        FOR UPDATE OF u, f SKIP LOCKED LIMIT 1`,
+      [previousOwner ?? null, config.workerConcurrencyPerUser],
+    );
+    const row = candidate.rows[0];
+    if (!row) return;
+    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [row.user_id]);
+    const owned = await db.query(
+      `UPDATE finance_attachments SET execution_owner = $2, attempt = attempt + 1,
+              execution_until = now() + ($3 * interval '1 millisecond')
+        WHERE id = $1 AND user_id = $4 AND execution_owner IS NULL
+          AND (SELECT count(*) FROM processing_jobs j WHERE j.user_id = $4 AND j.state = 'RUNNING') < $5`,
+      [row.id, claim, config.jobLeaseMs, row.user_id, config.workerConcurrencyPerUser],
+    );
+    return owned.rowCount ? row : undefined;
+  });
+  if (!file) return;
+  let status = 'READY';
+  let hints: { pages: string[]; partial: boolean; sha256: string } | undefined;
+  let directory: string | undefined;
+  try {
+    directory = await mkdtemp(join(tmpdir(), 'salarivo-proof-'));
+    const path = join(directory, 'document.pdf');
+    const sha256 = await downloadObject(s3, config, file, path);
+    const count = await inspectPdf(path, config);
+    await scanWithClamAv(path, config);
+    await inspectActiveContent(path, config);
+    if (file.read_text) {
+      // Optional reading can fail without invalidating an otherwise safe file.
+      try {
+        const suggestions = await financeHints(path, count, directory, config);
+        if (suggestions) hints = { ...suggestions, sha256 };
+      }
+      catch { log('finance_attachment_read_unavailable'); }
+    }
+  } catch (error) {
+    status = normalizeError(error).retryable && file.attempt < 2 ? 'PENDING' : 'REJECTED';
+  }
+  if (directory) {
+    try { await rm(directory, { recursive: true, force: true }); }
+    catch {
+      // Do not release the account's cleanup barrier if a local copy remains.
+      await pool.query(`UPDATE finance_attachments SET execution_until = 'infinity',
+         status = CASE WHEN status = 'DELETED' THEN status ELSE 'REJECTED' END
+         WHERE id = $1 AND execution_owner = $2`, [file.id, claim]);
+      log('finance_attachment_temp_cleanup_failed');
+      return file.user_id;
+    }
+  }
+  await withTransaction(async db => {
+    const updated = await db.query(
+      `UPDATE finance_attachments SET execution_owner = NULL, execution_until = NULL,
+              status = CASE WHEN status = 'PENDING' THEN $3 ELSE status END,
+              available_at = now() + (attempt * interval '10 seconds')
+        WHERE id = $1 AND execution_owner = $2 RETURNING status`, [file.id, claim, status],
+    );
+    if (hints && updated.rows[0]?.status === 'READY') {
+      await db.query(
+        'INSERT INTO finance_attachment_suggestions(attachment_id,pages,partial,sha256) VALUES ($1,$2,$3,$4)',
+        [file.id, hints.pages, hints.partial, hints.sha256],
+      );
+    }
+  });
+  return file.user_id;
+}
+
+export async function cleanupFinanceAttachments() {
+  await pool.query('DELETE FROM finance_attachment_suggestions WHERE expires_at <= now()');
+  // Expired tickets can include an interrupted copy. The database schedules
+  // durable cleanup for both keys even if the HTTP caller never returned.
+  await pool.query(`UPDATE finance_attachments SET status = 'DELETED'
+    WHERE status = 'OPEN' AND expires_at <= now()`);
+  await pool.query(`UPDATE finance_attachments SET execution_owner = NULL, execution_until = NULL,
+    status = CASE WHEN status = 'PENDING' AND attempt >= 3 THEN 'REJECTED' ELSE status END
+    WHERE execution_until <= now()`);
+  await pool.query(`DELETE FROM finance_attachments WHERE status = 'DELETED' AND execution_owner IS NULL`);
 }
 
 type TextExtraction = { evidence: TextEvidencePage[]; text: string };
@@ -766,7 +859,7 @@ export async function persistTextArtifact(
   if (!completed.rowCount) throw new WorkerError('ARTIFACT_INTEGRITY_FAILED', false);
 }
 
-async function extractPdfText(path: string, pages: number, config: WorkerConfig): Promise<TextExtraction> {
+async function extractPdfText(path: string, pages: number, config: WorkerConfig, preservePages = false): Promise<TextExtraction> {
   const [layout, evidence] = await Promise.all([
     runProcess(
       'pdftotext',
@@ -775,7 +868,7 @@ async function extractPdfText(path: string, pages: number, config: WorkerConfig)
       config.maxTextBytes,
       'DOCUMENT_CORRUPTED',
     ),
-    runProcess(
+    preservePages ? [] : runProcess(
       'pdftotext',
       ['-f', '1', '-l', String(pages), '-cropbox', '-tsv', '-enc', 'UTF-8', path, '-'],
       config.maxParseTimeMs,
@@ -785,7 +878,7 @@ async function extractPdfText(path: string, pages: number, config: WorkerConfig)
   ]);
   return {
     evidence,
-    text: layout.stdout.replaceAll('\0', '').trim(),
+    text: preservePages ? layout.stdout.replaceAll('\0', '').replace(/\f$/, '') : layout.stdout.replaceAll('\0', '').trim(),
   };
 }
 
@@ -794,7 +887,7 @@ async function extractOcrText(
   pages: number,
   directory: string,
   config: WorkerConfig,
-): Promise<TextExtraction & { partial: boolean }> {
+): Promise<TextExtraction & { partial: boolean; pages: string[] }> {
   const selectedPages = Math.min(pages, config.maxOcrPages);
   // ponytail: OCR is capped per document; paginate/resume when supported scanned receipts exceed this measured ceiling.
   const deadline = Date.now() + config.maxOcrTimeMs;
@@ -858,7 +951,19 @@ async function extractOcrText(
     output.push(pageText);
     await rm(imagePath, { force: true });
   }
-  return { evidence, partial: selectedPages < pages, text: output.filter(Boolean).join('\n') };
+  return { evidence, partial: selectedPages < pages, text: output.filter(Boolean).join('\n'), pages: output };
+}
+
+async function financeHints(path: string, count: number, directory: string, config: WorkerConfig) {
+  const native = await extractPdfText(path, count, config, true).catch(() => null);
+  let pages = economicCandidates(native?.text.split('\f') ?? []);
+  let partial = !native;
+  if (!pages.some(Boolean) && config.ocr.enabled) {
+    const local = await extractOcrText(path, count, directory, config);
+    pages = economicCandidates(local.pages);
+    partial = local.partial;
+  }
+  return pages.some(Boolean) ? { pages, partial } : undefined;
 }
 
 async function completeTerminalBatches(db: PoolClient): Promise<number> {
@@ -1357,6 +1462,10 @@ async function cleanupPendingAccounts(config: WorkerConfig): Promise<number> {
             SELECT 1 FROM processing_jobs AS job
              WHERE job.user_id = operation.user_id AND job.execution_owner IS NOT NULL
           )
+          AND NOT EXISTS (
+            SELECT 1 FROM finance_attachments f
+             WHERE f.user_id = operation.user_id AND f.execution_owner IS NOT NULL
+          )
         ORDER BY operation.created_at
         FOR UPDATE OF operation SKIP LOCKED
         LIMIT 1
@@ -1537,7 +1646,9 @@ export async function claimJob(jobId: string, workerId: string, config: WorkerCo
           AND (stage <> 'DOCUMENT_PIPELINE_V2' OR pipeline_fingerprint = $5)
           AND EXISTS (SELECT 1 FROM users WHERE id = processing_jobs.user_id AND status = 'ACTIVE')
           AND (SELECT count(*) FROM processing_jobs active
-                WHERE active.user_id = processing_jobs.user_id AND active.state = 'RUNNING') < $4
+                WHERE active.user_id = processing_jobs.user_id AND active.state = 'RUNNING')
+            + (SELECT count(*) FROM finance_attachments f
+                WHERE f.user_id = processing_jobs.user_id AND f.execution_owner IS NOT NULL) < $4
          RETURNING id, user_id, document_id, processing_version, stage, attempt, max_attempts,
                    lease_owner, previous_document_status, trigger_kind, requested_by_user_id,
                    base_extraction_run_id, reprocessing_batch_id, pipeline_fingerprint`,
@@ -3311,6 +3422,7 @@ async function maintenanceLoop(s3: S3Client, config: WorkerConfig, signal: Abort
       }
       if (legacyDuplicates) log('legacy_document_duplicates_discarded', { count: legacyDuplicates });
       const cleaned = await cleanupExpiredUploads(s3, config);
+      await cleanupFinanceAttachments();
       if (cleaned.objects) log('uploads_cleaned', { count: cleaned.objects });
       if (cleaned.items) log('upload_items_cancelled', { count: cleaned.items });
       if (cleaned.batches) log('batches_completed', { count: cleaned.batches });
@@ -3372,8 +3484,17 @@ async function consumerLoop(
   s3: S3Client,
   config: WorkerConfig,
   signal: AbortSignal,
+  scanAttachments: boolean,
 ): Promise<void> {
+  let previousOwner: string | undefined;
   while (!signal.aborted) {
+    // Alternate one bounded scan with a payroll job on just one existing
+    // consumer. Other consumers stay available to the document queue.
+    if (scanAttachments) {
+      try { previousOwner = await processFinanceAttachment(s3, config, previousOwner); }
+      catch { log('finance_attachment_processing_error'); }
+      if (signal.aborted) return;
+    }
     let message;
     try {
       message = await client.brPop(QUEUE_NAME, 2);
@@ -3416,7 +3537,7 @@ async function queueRuntime(s3: S3Client, config: WorkerConfig, signal: AbortSig
     await Promise.all([
       dispatcherLoop(publisher, config, signal),
       ...consumers.map((client, index) =>
-        consumerLoop(client, `${workerId}:${index}`, s3, config, signal)),
+        consumerLoop(client, `${workerId}:${index}`, s3, config, signal, index === 0)),
     ]);
   } finally {
     signal.removeEventListener('abort', stop);

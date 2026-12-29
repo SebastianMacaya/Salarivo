@@ -26,7 +26,7 @@ export function BalanceForm({ workspace, editor, form }: Props) {
   } />;
 }
 
-function BalanceFields({ workspace: { data, summary }, account, review, form, choose }: Pick<Props, 'workspace' | 'form'> & {
+function BalanceFields({ workspace: { data, summary, rentals }, account, review, form, choose }: Pick<Props, 'workspace' | 'form'> & {
   account: Account; review?: Balance; choose: React.ReactNode;
 }) {
   const { currency } = account;
@@ -44,7 +44,7 @@ function BalanceFields({ workspace: { data, summary }, account, review, form, ch
   const value = incoming ? delta : -delta;
   const amountToLink = decimal(value);
   const options = !value || investing ? [] : summary.allItems.filter(m =>
-    m.currency === currency && m.payable && m.included &&
+    m.currency === currency && m.payable && m.included && (rentals.byItem.get(m.id)?.items.length ?? 1) === 1 &&
     (m.kind === 'income' || m.kind === 'refund') === incoming && m.remaining !== null &&
     (cents(m.remaining) === value || (m.certainty === 'confirmed' && cents(m.remaining) > value))
   ).sort((a, b) => Number(cents(b.remaining!) === value) - Number(cents(a.remaining!) === value));

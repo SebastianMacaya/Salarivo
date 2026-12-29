@@ -23,7 +23,44 @@ export type Category = RecordMeta & { label: string; archived?: boolean; parentI
 export type Rule = RecordMeta & { pattern: string; categoryId: string; archived?: boolean };
 export type MovementKind = "income" | "expense" | "purchase" | "refund" | "statement"
   | "installment" | "loan" | "payoff" | "adjustment" | "control";
+export type LeaseIndex = "ipc" | "icl" | "percent" | "fixed" | "manual" | "other";
+export type LeaseRounding = "cent" | "peso" | "up" | "down";
+export type LeaseUpdate = {
+  date: string; previous: Money; amount: Money; index: LeaseIndex; from?: string; to?: string;
+  startValue?: string; endValue?: string; monthly?: {period:string; rate:string; estimated?:boolean}[];
+  percent?: string; source?: string; queriedAt?: string; estimated: boolean; notes?: string;
+  movementId?: string; rounding?: LeaseRounding;
+};
+export type MovingOption = {
+  id: string; label: string; rent: Money; fees?: Money; services?: Money; transport?: Money; other?: Money;
+  deposit?: Money; commission?: Money; guarantee?: Money; moving?: Money; initial?: Money; equipment?: Money;
+  frequency?: number; index?: LeaseIndex; rate?: string; months?: number;
+};
+export type HousingLine = {
+  leaseId: string; part: "rent"|"fee"|"service"|"other"; joint: boolean;
+  include?: boolean; frequency?: number; statementKey?: string; provider?: string;
+  billedFrom?: string; billedTo?: string; units?: string; unit?: string; fixed?: Money; variable?: Money;
+  taxes?: Money; adjustment?: string; referencePeriod?: string;
+};
+export type Lease = RecordMeta & {
+  label: string; currency: Currency; currentAmount: Money; basePeriod: string; estimated: boolean;
+  status: "active"|"future"|"ended"|"renewed"|"terminated"|"archived"; primary?: boolean;
+  start?: string; end?: string; duration?: number; initialAmount?: Money; dueDay?: number;
+  address?: string; city?: string; province?: string; country?: string; property?: string;
+  agency?: string; landlord?: string; contact?: string; guarantees?: string; administration?: Money;
+  commission?: Money; penalties?: string; notes?: string; evidence?: string;
+  index: LeaseIndex; frequency?: number; customIndex?: string; rate?: string; increment?: Money;
+  nextUpdate?: string; referenceFrom?: string; referenceTo?: string; rounding?: LeaseRounding; conditions?: string;
+  updates?: LeaseUpdate[]; alternatives?: MovingOption[];
+  deposit?: {amount:Money; currency:Currency; date?:string; terms?:string; adjustment?:string;
+    expected?:Money; returned?:Money; deductions?:Money; due?:string; status?:"held"|"claim"|"partial"|"returned"|"deducted"};
+  income?: {mode:"salary"|"receipt"|"three"|"six"|"usual"|"month"|"family"|"manual"|"future"; amount?:Money;
+    period?:string; extra?:boolean; target?:string; scenarioId?:string};
+  reserve?: {accountId:string; scope:"rent"|"fees"|"total"|"fixed"|"last"|"estimate"; amount?:Money; margin?:string};
+  reminders?: {event:"rent"|"fees"|"service"|"update"|"index"|"invoice"|"renewal"|"end"|"deposit"; days:number}[];
+};
 export type Movement = RecordMeta & {
+  housing?: HousingLine;
   kind: MovementKind;
   habitId?: string;
   avoidable?: boolean;
@@ -79,7 +116,7 @@ export type Movement = RecordMeta & {
 };
 export type Payment = RecordMeta & {
   movementId: string; accountId: string; amount: Money; at: string;
-  reflected?: boolean; reversed?: boolean; groupId?: string; debit?: Money; method?: string;
+  reflected?: boolean; reversed?: boolean; groupId?: string; rent?: boolean; debit?: Money; method?: string;
 };
 export type Transfer = RecordMeta & {
   fromId: string; toId: string; amount: Money; received: Money; at: string; reversed?: boolean;
@@ -110,7 +147,7 @@ export type Receipt = {
   documentId: string; period: string; currency: Currency; net: Money | null;
   gross: Money | null; date: string | null; type: string;
 };
-export type Quote = { type: "fx" | "ipc"; date: string; value: string; source: string };
+export type Quote = { type: "fx" | "ipc" | "icl"; date: string; value: string; source: string; queriedAt?: string; publishedAt?: string };
 export type HabitLimit = {
   metric: "allocated" | "deposits" | "loss" | "count";
   window: "day" | "week" | "month" | "period";
@@ -160,7 +197,7 @@ export type HabitEvent = RecordMeta & {
   };
 };
 export type FinanceRecords = {
-  habits: Habit[]; habitEvents: HabitEvent[];
+  leases: Lease[]; habits: Habit[]; habitEvents: HabitEvent[];
   accounts: Account[]; balances: Balance[]; movements: Movement[]; payments: Payment[];
   transfers: Transfer[]; cards: Card[]; categories: Category[]; loans: Loan[]; budgets: Budget[];
   rates: Rate[]; settings: Settings[]; rules: Rule[]; scenarios: Scenario[];
@@ -172,7 +209,7 @@ export type FinanceData = FinanceRecords & {
 
 export function emptyFinance(): FinanceData {
   return {
-    revision: 0, habits: [], habitEvents: [], accounts: [], balances: [], movements: [], payments: [], transfers: [],
+    revision: 0, leases: [], habits: [], habitEvents: [], accounts: [], balances: [], movements: [], payments: [], transfers: [],
     cards: [], categories: [], loans: [], budgets: [], rates: [], settings: [], rules: [],
     scenarios: [], receipts: [], quotes: [],
   };

@@ -1,7 +1,7 @@
 import { addMonths, financeSummary, initialRecordLimit, type FinanceChanges, type FinanceData, type FinanceRecords } from '@salarivo/finance';
 
 export const collections: Record<keyof FinanceRecords, string> = {
-  habits: 'Hábitos de consumo', habitEvents: 'Operaciones de seguimiento',
+  leases: 'Alquileres', habits: 'Hábitos de consumo', habitEvents: 'Operaciones de seguimiento',
   accounts: 'Cuentas', balances: 'Saldos', movements: 'Movimientos', payments: 'Pagos y cobros',
   transfers: 'Transferencias', cards: 'Tarjetas', categories: 'Categorías', loans: 'Préstamos',
   budgets: 'Presupuestos', rates: 'Cotizaciones', settings: 'Configuración', rules: 'Reglas', scenarios: 'Escenarios',

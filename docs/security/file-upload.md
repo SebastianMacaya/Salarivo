@@ -6,13 +6,26 @@
 
 Cada archivo es hostil hasta terminar validación. Extensión, nombre, Content-Type del navegador y metadata PDF son señales no confiables.
 
-Allowlist inicial:
+La lista permitida en la carga laboral comprende lo siguiente.
 
 - extensión .pdf como precondición de UX;
 - firma real PDF y parser estructural válido como controles server-side;
 - documento salarial soportado tras clasificación.
 
-ZIP, RAR, ejecutables, Office con macros, HTML, SVG, scripts, imágenes y documentos arbitrarios se rechazan en MVP. Renombrar un archivo no cambia su tipo.
+ZIP, RAR, ejecutables, Office con macros, HTML, SVG, scripts, imágenes y documentos arbitrarios se rechazan en la carga laboral. Renombrar un archivo no cambia su tipo.
+
+## Adjuntos de Finanzas
+
+El [ADR 0022](../adr/0022-finance-attachments.md) delimita el permiso adicional para adjuntar comprobantes, facturas y documentos de alquiler a registros propios. La web admite un PDF o convierte localmente una foto JPEG o PNG a un PDF de una página. Limita dimensiones y tamaño antes de procesar la foto y la vuelve a codificar. La API solo autoriza el PDF. Los controles del servidor se aplican incluso si el cliente afirma haber convertido o validado el archivo.
+
+1. Cada solicitud a `/api/v1/finance/attachments` exige sesión vigente y coincidencia de `X-Finance-Owner`. La API verifica todos los destinos por titular, colección e ID vigente al listar o emitir una autorización. Solo se admite lectura de texto solicitada para contratos y liquidaciones vinculados a un contrato propio.
+2. La cuota de documentos y bytes se comprueba bajo el mismo bloqueo de usuario que las importaciones laborales. Se aplica `MAX_FILE_BYTES` por PDF. R2 reserva el espacio de las claves temporal y canónica hasta su liberación, incluidos los objetos pendientes de borrado. La autorización de subida es breve y para una sola clave aleatoria.
+3. Al confirmar se verifican tamaño, tipo declarado, metadato de sesión y ETag. La copia canónica queda privada en estado `PENDING`. Repetir la confirmación devuelve el estado vigente. Se agenda la limpieza de la clave de entrada aunque falle la comunicación con el cliente.
+4. El worker consulta la cola persistida en PostgreSQL, toma un adjunto por vez y alterna con trabajos laborales. Comprueba tamaño, firma PDF, estructura, límites, ClamAV y contenido activo. Solo `READY` permite lectura. Un rechazo agenda el borrado del archivo. Los errores transitorios tienen hasta tres intentos y el acceso queda bloqueado durante los reintentos.
+5. La lectura optativa posterior usa herramientas locales y conserva temporalmente líneas candidatas. Este camino excluye el OCR externo incluso si está habilitado para documentos laborales. El fallo de la lectura opcional deja disponible el PDF que pasó los controles.
+6. Descargar, leer sugerencias o eliminar exige una sesión con verificación reciente. El enlace firmado de descarga tiene 120 segundos de vigencia, disposición `attachment` y nombre genérico. Eliminar el adjunto invalida nuevas autorizaciones. Un enlace ya emitido puede funcionar hasta su expiración o el borrado efectivo.
+
+Los apartados siguientes describen el circuito laboral. Sus requisitos de aislamiento de procesos, confidencialidad y limpieza también aplican a los adjuntos.
 
 ## Protocolo
 

@@ -93,6 +93,8 @@ Si falta la cuota, usá **Editar préstamo → + Cuota**. Cargá el vencimiento 
 
 ## 9. Actualizar el alquiler
 
+Para trabajar con un contrato y sus liquidaciones usá **Compromisos → Alquileres**. El apartado 15 de esta guía explica la vinculación, los pagos conjuntos y los documentos. El escenario independiente de ajustes sigue disponible para tus cálculos.
+
 En **Ajustes → Sueldo y alquiler**, elegí **Nuevo escenario → Alquiler por IPC** o editá el existente. Indicá el mes y el importe base sin los ajustes que vas a aplicar, la moneda y la frecuencia acordada.
 
 - Para cargar las variaciones a mano, usá **Agregar ajuste** por cada variación mensual y guardá el escenario. Los porcentajes se aplican sucesivamente hasta el período elegido.
@@ -135,7 +137,7 @@ Si empezás con una cuenta sin registros financieros, podés usar **Ajustes → 
 
 Elegí un JSON propio en formato Salarivo de hasta **248 KB y 1.000 registros**. Revisá las cantidades por tipo, verificá que la sesión y el archivo sean tuyos, marcá la casilla y tocá **Confirmar carga inicial**. Para una planilla o un resumen de tarjeta usá **Importar**.
 
-Una vez guardado el primer registro financiero, seguí con los formularios y el importador de tarjetas. El JSON de exportación contiene los registros vigentes. No incluye los PDF de sueldo ni el historial completo de versiones.
+Una vez guardado el primer registro financiero, seguí con los formularios y el importador de tarjetas. El JSON de exportación contiene los registros vigentes. Los adjuntos, los PDF de sueldo y el historial completo de versiones se conservan por separado.
 
 ## 13. Mantener las finanzas al día
 
@@ -168,3 +170,36 @@ Los registros, categorías, reglas e historial pertenecen a tu cuenta. El ojo oc
 Fuera de la carga inicial, podés guardar hasta **300 registros por tanda**, incluidas las categorías nuevas y las cuotas futuras. Si la solicitud supera el tamaño permitido, elegí menos filas. La cuenta admite hasta 20.000 registros vigentes, incluidos archivados y anulados.
 
 Si cambia la sesión, otra pestaña guarda una edición o se interrumpe la conexión, verificá la cuenta, actualizá los datos y comprobá qué se guardó antes de repetir la operación.
+
+## 15. Alquileres y gastos de vivienda
+
+Entrá en **Finanzas → Compromisos → Alquileres** o en **Pagos → Alquileres** desde el celular. El mes de la cabecera es el período del presupuesto. Puede empezar el mes anterior si elegiste usar el calendario de cobros.
+
+### Registrar una vivienda
+
+En **Registrar alquiler** elegí los compromisos del período, verificá los importes e indicá qué renglón corresponde al alquiler. Con **Vincular sin duplicar** conservás esos movimientos, sus pagos y sus reservas. Para una vivienda nueva ingresá un nombre, la moneda y el alquiler actual. Podés dejar condiciones y fechas sin definir. **Otro alquiler** inicia una ficha independiente.
+
+- **Contrato** permite completar fechas, condiciones, responsables, depósito y avisos. Podés registrar una renovación, cambiar la vivienda principal o archivar una anterior. El depósito en garantía se sigue por separado. No se suma al disponible cotidiano.
+- **Alquiler y servicios → Agregar concepto** permite vincular un gasto existente o cargar uno nuevo. Elegí si se paga junto, si suma al costo de vivienda y si participa en la proyección. Cada servicio admite su propia frecuencia, vencimiento y datos de consumo. Para completar meses anteriores elegí el mes y usá la repetición de un importe hasta otra fecha. Esto registra importes, sin presumir que ya se pagaron.
+- Abrí cada concepto para ver su fuente, corregirlo, adjuntar su factura o reservarlo por separado. Si desactivás **Lo pago junto con el alquiler** queda disponible un botón de pago independiente.
+
+### Pagar una sola vez
+
+1. En **Mi vivienda** o **Compromisos**, tocá **Ya lo pagué**. El formulario muestra un único importe para los conceptos conjuntos de ese mes y moneda.
+2. Ingresá lo que efectivamente pagaste. Si pagaste menos y ya quedó saldado, mantené **Pago total**. Para seguir debiendo una parte, elegí **Pago parcial**.
+3. Revisá la distribución proporcional por concepto y la cuenta. Si conocés los importes finales de cada uno, actualizalos antes de pagar. Al confirmar se guarda el total y el desglose al centavo. Si el saldo que ingresaste ya contempla el pago, indicá que está reflejado.
+4. En el aviso posterior podés abrir **Adjuntos** y guardar el comprobante común. También podés hacerlo desde el pago guardado. **Corregir pago** y **Revertir pago** afectan a todo el conjunto. Revertir conserva los importes definitivos registrados, el historial y los archivos.
+
+**Separar dinero** permite cubrir el alquiler, agregar expensas, usar el total, la última liquidación confirmada, una estimación o un importe fijo. Elegí el margen y la cuenta. La reserva se aplica a los pendientes del período. Al cobrar, una preferencia habilitada puede sugerir la reserva del próximo compromiso registrado. Siempre confirmás vos. Ninguna acción mueve fondos fuera de Salarivo.
+
+### Documentos y liquidaciones
+
+- **Adjuntos** está disponible en cada movimiento, pago y ficha de alquiler. Admitimos PDF y fotos JPG o PNG. El dispositivo convierte la foto a PDF. Esperá la validación antes de descargarlo. La descarga y la baja pueden pedirte volver a verificar tu identidad. Eliminar el archivo conserva el movimiento.
+- Para tener una copia del contrato usá **Archivos de la vivienda**. Para obtener sugerencias usá **Contrato → Leer contrato**. Revisá las páginas y corregí cada dato antes de aceptar. Si el documento está escaneado podés pedir una lectura en el servidor propio. La información de revisión es temporal.
+- En **Subir liquidación** compará cada cargo con lo estimado. Vinculá los conceptos, revisá bonificaciones y conciliá el total. Podés actualizar reservas y conservar el documento en la vivienda. El total sirve como control, sin sumar un gasto adicional. La liquidación queda pendiente hasta registrar el pago. Para conceptos ya pagados o divididos entre categorías, revisá primero el registro previo.
+
+### Aumentos, ingresos y alternativas
+
+- **Aumentos** muestra los índices, fechas pendientes y la cuenta paso a paso. Usá la base anterior verificada. Un alquiler ya estimado para el mes del ajuste no debe recibir otra vez ese aumento. Podés ingresar una hipótesis si falta un dato. Confirmá solo cuando tengas información definitiva.
+- **Cambiar referencia** permite elegir entre cobros, recibos, promedios e ingresos informados o proyectados. El saldo después de vivienda todavía debe cubrir tus demás gastos. **Historial** y **Evolución** comparan períodos con datos. Los huecos quedan sin calcular.
+- En **Simular aumento** cambiá el porcentaje y los ingresos para ver el esfuerzo y el sueldo necesario. **Proyección** permite elegir un escenario guardado. **Simular mudanza** separa los costos de entrar, los gastos mensuales y el depósito recuperable. Las alternativas que guardás conviven con la vivienda vigente.

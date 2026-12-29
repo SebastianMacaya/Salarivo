@@ -4326,11 +4326,11 @@ test("upload privado crea un único documento y un único intent durable", async
     "UPDATE documents SET detected_employer_id = NULL WHERE id = $1 AND user_id = $2",
     [documentId, userIdA],
   )).rowCount, 1);
-  assert.equal(exported.format, "salarivo-user-export-v6");
+  assert.equal(exported.format, "salarivo-user-export-v7");
   assert.deepEqual(Object.keys(exported), [
     "format", "exportedAt", "account", "authenticationMethods", "employers", "employments",
     "imports", "documents", "settlements", "concepts", "processingRuns", "processingIssues",
-    "corrections", "legalAcknowledgements", "sessions", "finances", "privacyRequests",
+    "corrections", "legalAcknowledgements", "sessions", "finances", "financeAttachments", "privacyRequests",
   ]);
   assert.equal(exported.account.secondFactor.enabled, true);
   assert.ok(exported.employers.some((employer: { name: string; firstLinkedAt: string | null }) =>

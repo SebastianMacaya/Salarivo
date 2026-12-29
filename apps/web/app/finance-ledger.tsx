@@ -1,3 +1,5 @@
+import { RentalRow, RentalPayment } from './finance-rental';
+import { FinanceAttachments } from './finance-attachments';
 import { Fragment, useMemo, useState } from 'react';
 import {
   amountOf, buenosAiresDate, cents, decimal, financialPeriod, isCardLine,
@@ -45,12 +47,16 @@ function MovementDetail({ item, workspace }: { item: Item; workspace: Workspace 
       {item.voucher && <SensitiveValue value={item.voucher} />}
       {item.notes && <SensitiveValue value={item.notes} />}
       <small>{item.reason ?? 'Incluido en la proyección'} · <MoneyValue value={item.projected} currency={item.currency} /></small>
-      {payments.map(p => <div key={p.id} className={styles.note}>
+      {payments.map(p => p.rent && p.groupId ? workspace.rentals.byItem.has(item.id) ?
+        <small key={p.id}>{p.reversed ? 'Parte revertida' : 'Incluido en el pago de alquiler'} · <MoneyValue value={p.amount} currency={item.currency} /></small> :
+        <RentalPayment key={p.id} workspace={workspace} payments={workspace.rentals.byPayment.get(p.groupId)!}/> :
+        <div key={p.id} className={styles.note}>
         <div className={styles.line}><span>{p.reversed ? 'Revertido' : item.kind === 'income' ? 'Cobrado' : 'Pagado'} · {timestampLabel(p.at)}</span>
           <MoneyValue currency={item.currency} value={p.amount} /></div>
         <small><SensitiveValue value={data.accounts.find(a => a.id === p.accountId)?.label} /> {p.debit && <MoneyValue currency="ARS" value={p.debit} />}
           {p.method && <> · <SensitiveValue value={p.method} /></>}
           {p.reflected && ' · Ya reflejado'}{p.groupId && ' · Pago agrupado'}</small>
+        <FinanceAttachments paymentIds={[p.id]} label={'pago de ' + item.label}/>
         {!hidden && !p.reversed && <div className={styles.actions}>
           <button className="text-button" onClick={() => open({ type: 'payment', items: [item], payment: p })}>Corregir</button>
           <button className="text-button" onClick={() => open({ type: 'reverse', payment: p })}>Revertir</button></div>}
@@ -166,11 +172,22 @@ export function Movements(workspace: Workspace & { filters: Filters; onUploadRec
   const movements = rows.flatMap(row => 'entry' in row ? [row.entry] : []);
   const uncategorized = movements.filter(needsCategory);
   const perPage = 20;
-  const pages = Math.max(1, Math.ceil(rows.length / perPage));
+  const byGroup = new Map<string,Extract<LedgerRow,{entry:Item}>[]>();
+  const display = rows.filter(row=>{
+    if (!('entry' in row)) return true;
+    const group = workspace.rentals.byItem.get(row.entry.id);
+    if (!group) return true;
+    const key = group.items[0].id;
+    const subset = byGroup.get(key) ?? [];
+    subset.push(row);
+    byGroup.set(key,subset);
+    return subset.length===1;
+  });
+  const pages = Math.max(1, Math.ceil(display.length / perPage));
   const current = Math.min(page, pages);
-  const subset = rows.slice((current - 1) * perPage, current * perPage);
+  const subset = display.slice((current - 1) * perPage, current * perPage);
   const selectedRows = movements.filter(row => selected.includes(row.id));
-  const mayPay = selectedRows.length > 0 && selectedRows.length <= 100 && selectedRows.every(m => m.payable && m.currency === selectedRows[0].currency
+  const mayPay = selectedRows.length > 0 && selectedRows.length <= 100 && selectedRows.every(m => m.payable && !workspace.rentals.byItem.has(m.id) && m.currency === selectedRows[0].currency
     && (['income','refund'].includes(m.kind)) === (['income','refund'].includes(selectedRows[0].kind)));
   const selectedIds = new Set(selectedRows.map(m => m.id));
   const total = amountOf(selectedRows);
@@ -221,9 +238,12 @@ export function Movements(workspace: Workspace & { filters: Filters; onUploadRec
     {subset.map((row,i) => {
       const header = !i || row.day !== subset[i-1].day ? <h3 className={styles.day}>{row.day ? dateLabel(row.day) : 'Sin fecha informada'}</h3> : null;
       if ('transfer' in row) return <Fragment key={row.transfer.id}>{header}<TransferRow workspace={workspace} row={row.transfer} /></Fragment>;
+      const group = workspace.rentals.byItem.get(row.entry.id);
+      const parts = group ? byGroup.get(group.items[0].id)! : [row];
+      const children = parts.map(row=>{
       const {entry:m,accounts:accountNames} = row;
       const raw = data.movements.find(r => r.id === m.id)!;
-      return <Fragment key={m.id}>{header}
+      return <Fragment key={m.id}>
         <article className={styles.movement}>
           {!hidden && <input type="checkbox" aria-label={'Seleccionar ' + m.label} checked={selected.includes(m.id)}
             onChange={e => setSelected(e.target.checked ? [...selected, m.id] : selected.filter(x => x !== m.id))} />}
@@ -249,7 +269,8 @@ export function Movements(workspace: Workspace & { filters: Filters; onUploadRec
             {m.paymentId && <small>Pago vinculado</small>}
             <div className={styles.actions}>
               {!hidden && <button className="text-button" onClick={() => open(m.reservationOnly && !m.released && (m.status === 'pending' || m.status === 'partial') ? {type:'reserve', item:raw} : { type: 'entry', kind: m.kind, item: raw })}>Editar</button>}
-              {!hidden && m.payable && <button className="button compact" onClick={() => open({ type: 'payment', items: [m] })}>{['income','refund'].includes(m.kind) ? 'Registrar cobro' : 'Registrar pago'}</button>}
+              <FinanceAttachments movementIds={[m.id]} label={m.label}/>
+              {!hidden && m.payable && !workspace.rentals.byItem.has(m.id) && <button className="button compact" onClick={() => open({ type: 'payment', items: [m] })}>{['income','refund'].includes(m.kind) ? 'Registrar cobro' : 'Registrar pago'}</button>}
             </div>
             {!hidden && canMark(m) && <div className={styles.actions}>
               <button className="text-button" aria-pressed={!!m.avoidable}
@@ -265,6 +286,10 @@ export function Movements(workspace: Workspace & { filters: Filters; onUploadRec
           </div>
         </article>
       </Fragment>;
+      });
+      return <Fragment key={row.entry.id}>{header}{group ?
+        <RentalRow group={group} workspace={workspace} filtered={parts.length!==group.items.length}>{children}</RentalRow> :
+        children}</Fragment>;
     })}
     {pages > 1 && <div className={styles.line}>
       <button className="button secondary" disabled={current <= 1} onClick={() => setPage(current - 1)}>Anterior</button>

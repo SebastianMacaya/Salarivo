@@ -1,3 +1,4 @@
+import { paymentRows } from './finance-rent';
 import { useState, type ReactNode } from 'react';
 import {
   buenosAiresDate, cents, financialPeriod, installmentPlan, suggestCategory,
@@ -74,10 +75,10 @@ export function EntryForm({ editor, workspace, form }: { editor: Entry; workspac
     && data.movements.some(m => m.kind === 'statement' && p.movementId === m.id && m.cardId === cardId && m.currency === currency)
     && !data.movements.some(m => m.id !== item.id && m.paymentId === p.id)) : [];
 
-  const reservations = !item && kind === 'expense' ? summary.todayItems.filter(m => m.currency === currency &&
-    !['purchase', 'installment'].includes(m.kind) && cents(m.reservedRemaining) > 0n) : [];
+  const reservations = !item && kind === 'expense' ? paymentRows(summary.todayItems.filter(m => m.currency === currency &&
+    !['purchase', 'installment'].includes(m.kind) && cents(m.reservedRemaining) > 0n), workspace.rentals) : [];
   const linked = reservations.find(m => m.id === reserveId);
-  if (linked) return <PaymentForm workspace={workspace} form={form} editor={{ type: 'payment', items: [linked] }}
+  if (linked) return <PaymentForm workspace={workspace} form={form} editor={{ type: 'payment', items: workspace.rentals.byItem.get(linked.id)?.pending ?? [linked], rent:workspace.rentals.byItem.has(linked.id) }}
     initialAmount={amount} initialAccount={linked.reserveAccountId ?? accountId} back={() => setReserveId('')} />;
 
   function chooseCurrency(value: Currency) {
@@ -335,7 +336,12 @@ export function EntryForm({ editor, workspace, form }: { editor: Entry; workspac
         <div className="field-row">
           <label>Comercio<input name="merchant" maxLength={160} defaultValue={item?.merchant} /></label>
           {!paymentControl && <label>{incoming ? 'Medio de cobro' : 'Medio de pago'}<input name="method" maxLength={160} defaultValue={item?.method} /></label>}
-          <label>Grupo<input name="group" maxLength={160} defaultValue={item?.group} /></label>
+          <label>Grupo<input name="group" maxLength={160} defaultValue={item?.group} list={kind==='expense' ? 'expense-groups' : undefined} />
+            {kind === 'expense' && <>
+              <datalist id="expense-groups">{[...new Set(['Alquiler', ...data.movements.flatMap(m=>m.kind==='expense' && m.group ? [m.group] : [])])].map(g=><option key={g} value={g}/>)}</datalist>
+              <small>Usá el mismo grupo de alquiler para pagar varios conceptos juntos. Para separarlo, dejá este campo vacío.</small>
+            </>}
+          </label>
           <label>Mes de vencimiento<input type="month" name="dueMonth" defaultValue={item?.dueMonth} /></label>
         </div>
         <label>Última referencia<input type="date" name="referenceDate" defaultValue={item?.referenceDate} /></label>

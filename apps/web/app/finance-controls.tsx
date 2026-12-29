@@ -9,12 +9,12 @@ import styles from './finance.module.css';
 
 export type Summary = ReturnType<typeof financeSummary>;
 export type Item = Summary['items'][number];
-export type Panel = 'summary' | 'movements' | 'accounts' | 'commitments' | 'cards' | 'loans' | 'analysis' | 'plan' | 'habits' | 'habitImport' | 'categories' | 'import' | 'settings';
+export type Panel = 'leases' | 'summary' | 'movements' | 'accounts' | 'commitments' | 'cards' | 'loans' | 'analysis' | 'plan' | 'habits' | 'habitImport' | 'categories' | 'import' | 'settings';
 export type Editor = HabitEditor
   | { type: 'mark'; items: Movement[] }
   | { type: 'entry'; item?: Movement; kind: MovementKind; cardId?: string; loanId?: string; currency?: Currency; accountId?: string; pending?: boolean }
   | { type: 'reserve'; item?: Movement; accountId?: string }
-  | { type: 'payment'; items: Item[]; payment?: Payment }
+  | { type: 'payment'; items: Item[]; payment?: Payment; rent?: boolean; corrections?: Payment[] }
   | { type: 'balance'; account?: Account; review?: Balance }
   | { type: 'account'; account?: Account; investment?: boolean }
   | { type: 'card'; card?: Card }
@@ -24,16 +24,17 @@ export type Editor = HabitEditor
   | { type: 'rule' }
   | { type: 'classify'; items: Movement[] }
   | { type: 'transfer'; account?: Account }
-  | { type: 'reverse'; payment?: Payment; transfer?: Transfer }
+  | { type: 'reverse'; payment?: Payment; rentPayments?: Payment[]; transfer?: Transfer }
   | { type: 'next' };
 export type Filters = {
   currency?: Currency; categoryId?: string; cardId?: string; status?: string; kind?: MovementKind; ids?: string[];
-  accountId?: string; review?: boolean; allPeriods?: boolean; habitId?: string; habitCalendar?: boolean; cash?: boolean;
+  accountId?: string; review?: boolean; allPeriods?: boolean; habitId?: string; habitCalendar?: boolean; leaseId?: string; reserveLease?: boolean; cash?: boolean;
 };
 export type Workspace = {
   data: FinanceData;
   period: string;
   summary: Summary;
+  rentals: ReturnType<typeof import('./finance-rent').rentIndex>;
   busy: boolean;
   open: (editor: Editor) => void;
   save: (changes: FinanceChanges, message?: string) => Promise<boolean>;

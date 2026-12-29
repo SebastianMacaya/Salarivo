@@ -54,6 +54,32 @@ test("partial payments keep the estimate until the final amount is explicitly co
   assert.equal(summary(released).ARS.consumption, "35.00");
 });
 
+test("rent payments are reversed and corrected as one group without altering an ordinary payment", () => {
+  const rent = { id: randomUUID(), kind: "expense", label: "Alquiler QA", group: "Alquiler",
+    amount: "100.00", currency: "ARS", certainty: "confirmed", period };
+  const fee = { ...rent, id: randomUUID(), label: "Expensas QA", amount: "20.00" };
+  const ordinary = { id: randomUUID(), accountId: account.id, at: now, movementId: hold.id, amount: "3.00" };
+  const before = submit({ movements: [rent, fee], payments: [ordinary] }, ledger());
+  const groupId = randomUUID();
+  const installments = [rent, fee].map(m => ({ id: randomUUID(), movementId: m.id, groupId, rent: true,
+    accountId: account.id, amount: m.amount, at: now }));
+  const [one, two] = installments;
+  for (const invalid of [{ rent: false }, { reflected: true }, { at }, { method: "Otro" }]) {
+    assert.throws(() => submit({ payments: [one, { ...two, ...invalid }] }, before), FinanceError);
+  }
+  const paid = submit({ payments: installments }, before);
+  const undo = paid.payments.filter(p => p.rent).map(p => ({ ...p, reversed: true }));
+  assert.throws(() => submit({ payments: [undo[0]] }, paid), FinanceError);
+  const nextGroup = randomUUID();
+  const adjusted = [rent, fee].map((m, i) => ({ ...m, amount: i ? "17.00" : "85.00", originalAmount: m.amount }));
+  const replacements = installments.map((p, i) => ({ ...p, id: randomUUID(), groupId: nextGroup, amount: adjusted[i]!.amount }));
+  const updated = submit({ payments: [...undo, ...replacements], movements: adjusted }, paid);
+  assert.deepEqual(updated.payments.filter(p => !p.rent), before.payments);
+  assert.ok(updated.payments.filter(p => p.groupId === groupId).every(p => p.reversed));
+  assert.equal(summary(updated).accounts[0]!.amount, "210.00");
+  assert.equal(summary(submit({ payments: undo }, paid)).accounts[0]!.amount, "312.00");
+});
+
 test("a cut can be reviewed and linked once, its immutable balance survives payment reversal", () => {
   const review = { id: randomUUID(), accountId: account.id, at: now, amount: "232.60", difference: "-82.40", treatment: "review" };
   const data = submit({ balances: [review] }, ledger());
