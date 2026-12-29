@@ -12,6 +12,8 @@ import { CreateLease, LeaseIncome, LeaseLine, type LeaseProps, type ServicePrese
 import { LeaseReserve } from './finance-lease-reserve';
 import { UpcomingUpdate, housingNotices, housingStatus } from './finance-lease-notices';
 import { RentalPayment } from './finance-rental';
+import { ServiceChart } from './finance-service-chart';
+import { serviceKind } from './finance-service-history';
 import styles from './finance.module.css';
 import ui from './finance-lease.module.css';
 
@@ -83,11 +85,7 @@ function ServiceIcon({kind}:{kind:ServicePreset}) {
 }
 
 function MonthlyServices({month,lease,go}:Pick<Props,'month'|'lease'|'go'>) {
-  const services=month.items.filter(m=>m.housing?.part==='service').map(m=>{
-    const kind:ServicePreset=/\b(luz|electricidad|energía eléctrica)\b/i.test(m.label)||m.housing?.unit?.toLowerCase()==='kwh'?'Luz':
-      /\bgas\b/i.test(m.label)?'Gas':'Otro servicio';
-    return {m,kind};
-  });
+  const services=month.items.filter(m=>m.housing?.part==='service').map(m=>({m,kind:serviceKind(m)}));
   const choices:ServicePreset[]=['Luz','Gas','Otro servicio'];
   return <section className={'panel '+ui.services} aria-label="Servicios del mes">
     <div className={ui.header}><h2>Servicios del mes</h2><small>{periodLabel(month.period)}</small></div>
@@ -117,7 +115,7 @@ function MonthlyServices({month,lease,go}:Pick<Props,'month'|'lease'|'go'>) {
   </section>;
 }
 
-function Overview({workspace,lease,month,previous,go}:Props) {
+function Overview({workspace,lease,month,previous,go,history:months}:Props) {
   const {data,rentals,open}=workspace;
   const {items,total,rent,income}=month;
   const costs = housingMetrics(total,income,lease.income?.target);
@@ -176,6 +174,7 @@ function Overview({workspace,lease,month,previous,go}:Props) {
     </div>
     <div className={ui.servicesColumn}>
       <MonthlyServices month={month} lease={lease} go={go}/>
+      <ServiceChart history={months} period={month.period} currency={lease.currency}/>
       <section className={'panel '+ui.list}>
         <div className={ui.toolbar}><h2>Alquiler y servicios</h2>
           <button className="text-button" onClick={()=>go('line')}>+ Agregar concepto</button></div>

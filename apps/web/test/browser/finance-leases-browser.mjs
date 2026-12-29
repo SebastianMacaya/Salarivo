@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { addMonths, buenosAiresDate, financeSummary } from '@salarivo/finance';
+import { periodLabel } from '../../app/format.ts';
 import { id } from './fixtures.mjs';
 
 export async function leaseChecks(tools) {
@@ -86,7 +87,82 @@ export async function leaseChecks(tools) {
   assert.doesNotMatch(await text(),/Departamento de prueba|730,00|800,00|3\.200,00/);
   await browser.evaluate('document.querySelector("[aria-label=\\"Mostrar importes\\"]").click()');
   await render();
+  await serviceChartChecks(tools,structuredClone(linked));
   await serviceChecks(tools,linked);
+}
+
+async function serviceChartChecks({browser,visit,click,panel,layout,page,render},book) {
+  const period=book.movements[0].period;
+  const month=offset=>periodLabel(addMonths(period,offset));
+  const bills=[
+    ['Luz',-6,'84.00','140'],
+    ['Luz',-4,'91.37',undefined],
+    ['Luz',-2,'120.00','160'],
+    ['Luz',0,'180.00','200'],
+    ['Gas',-1,'46.20','23.1'],
+    ['Gas',0,'53.13','23.1'],
+  ];
+  bills.forEach(([label,offset,amount,units],index)=>book.movements.push({
+    id:id(790+index),kind:'expense',currency:'ARS',certainty:'confirmed',period:addMonths(period,offset),label,amount,
+    housing:{leaseId:book.leases[0].id,part:'service',joint:false,unit:label==='Luz'?'kWh':'m³',units,
+      settledExternally:offset<0},
+  }));
+  await visit(book);
+  await panel('leases');
+  const chart=page+'.querySelector("section[aria-label=\\"Evolución de servicios\\"]")';
+  const text=()=>browser.evaluate(chart+'.innerText');
+  const control=label=>chart+'.querySelector('+JSON.stringify('button[aria-label="'+label+'"]')+')';
+  const press=async label=>{
+    await browser.evaluate(control(label)+'.click()');
+    await render();
+  };
+  const selected=()=>browser.evaluate(chart+'.querySelector(\'button[aria-pressed="true"]\').textContent.trim()');
+  await browser.waitFor(chart);
+  assert.equal(await selected(),'Luz');
+  for (let i=-5;i<=0;i++) assert.ok(await browser.evaluate(control(month(i))+ '?.checkVisibility()'));
+  assert.equal(await browser.evaluate(control(month(-6))),null);
+  const light=await text();
+  for(const value of ['180,00','200','kWh','0,90',month(-2),'+50,00%','+25,00%','+20,00%']) {
+    assert.ok(light.includes(value),value+' missing in '+light);
+  }
+  assert.doesNotMatch(light,/53,13|m³/);
+  assert.match(light,/El consumo subió y el costo medio por kWh subió/);
+  for(const width of [360,390,430,768,1366,1920]) {
+    await browser.viewport(width,width<768?844:1010);
+    await browser.evaluate(chart+'.scrollIntoView({block:"center",behavior:"instant"})');
+    await render();
+    assert.ok(await browser.evaluate(chart+'.scrollWidth<='+chart+'.clientWidth+1'),'Chart overflow at '+width);
+    await layout('lease-service-chart',width,width===360||width===1366);
+  }
+  await press(month(-1));
+  assert.match(await text(),/Sin factura registrada/);
+  assert.doesNotMatch(await text(),/ARS 0,00|0,00%/);
+  await press(month(-4));
+  assert.match(await text(),/91,37/);
+  assert.match(await text(),/Sin dato/);
+  assert.doesNotMatch(await text(),/NaN|Infinity|0,00 kWh/);
+  await press(month(-2));
+  assert.match(await text(),/120,00/);
+  assert.match(await text(),/0,75/);
+  await press('Meses anteriores');
+  await press(month(-6));
+  assert.match(await text(),/84,00/);
+  await press('Meses siguientes');
+  await click('Gas',chart);
+  assert.equal(await selected(),'Gas');
+  await press(month(0));
+  const gas=await text();
+  assert.match(gas,/El consumo se mantuvo y el costo medio por m³ subió/);
+  for(const value of ['53,13','23,1','m³','2,30',month(-1),'+15,00%']) assert.ok(gas.includes(value),value+' missing in '+gas);
+  assert.doesNotMatch(gas,/180,00|kWh/);
+  assert.equal(await browser.evaluate(page+'.querySelector("header input[type=month]").value'),period);
+  await browser.evaluate('document.querySelector("[aria-label=\\"Ocultar importes\\"]").click()');
+  await render();
+  assert.equal(await browser.evaluate(chart),null);
+  assert.doesNotMatch(await browser.evaluate(page+'.innerText'),/53,13|180,00|23,1|91,37/);
+  await browser.evaluate('document.querySelector("[aria-label=\\"Mostrar importes\\"]").click()');
+  await render();
+  assert.equal(await browser.evaluate('window.__writes.length'),0);
 }
 
 async function serviceChecks({ browser, visit, verifyWrites, click, panel, layout, page, dialog, render, change }, book) {

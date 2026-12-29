@@ -191,6 +191,14 @@ Al guardar, se crea un gasto confirmado del período seleccionado, con pago inde
 
 Si el proveedor informa que una factura está saldada y ya se refleja en tu saldo, marcá **Ya pagado al proveedor**. Se muestra como pagada y conserva el gasto de vivienda sin registrar otra salida de dinero. Esta opción corresponde a una factura confirmada con pago independiente, sin pagos ni reservas activas y sin repetición. Para corregirla, editá el servicio y desmarcá la casilla. Si necesitás registrar un débito desde una cuenta, usá **Pagar concepto**.
 
+### Comparar luz y gas
+
+En **Mi vivienda → Luz y gas**, elegí el servicio y tocá una columna para consultar el mes. Las barras verdes muestran el importe y las azules, el consumo. Cada fila usa su propia escala. Las flechas recorren seis meses por vez sin cambiar el mes de Finanzas. Un guion indica que falta el dato.
+
+El gráfico suma los servicios incluidos en esa vivienda por mes del presupuesto, tanto pagados como pendientes. Si cargaste una factura bimestral completa, figura una sola vez en el mes que elegiste. La variación compara con el último mes anterior con importe confirmado del mismo servicio. Las estimaciones se identifican y quedan fuera del cálculo de variaciones.
+
+El costo medio es el importe facturado dividido por los kWh de luz o los m³ de gas. Incluye cargos fijos e impuestos, así que una suba puede tener varias causas. Para calcularlo se necesita el consumo de todos los conceptos del servicio en ese mes, con la unidad correcta y una suma mayor que cero.
+
 ### Pagar una sola vez
 
 1. En **Mi vivienda** o **Compromisos**, tocá **Ya lo pagué**. El formulario muestra un único importe para los conceptos conjuntos de ese mes y moneda.
