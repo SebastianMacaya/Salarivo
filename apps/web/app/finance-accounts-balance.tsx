@@ -1,3 +1,4 @@
+import { SourcePicker } from './finance-source-picker';
 import { useMemo, useState } from 'react';
 import {
   buenosAiresDate, cents, decimal, financeSummary, financialPeriod,
@@ -20,9 +21,7 @@ export function BalanceForm({ workspace, editor, form }: Props) {
   const account = accounts.find(a => a.id === selected);
   if (!account) return <p>Agregá o reactivá una cuenta para ajustar el saldo.</p>;
   return <BalanceFields key={selected} workspace={workspace} account={account} review={editor.review} form={form} choose={
-    <label>Cuenta<select name="account" required disabled={!!editor.review} value={selected} onChange={e => setSelected(e.target.value)}>
-      {accounts.map(a => <option key={a.id} value={a.id}>{a.label} · {a.currency}</option>)}
-    </select></label>
+    <SourcePicker workspace={workspace} accounts={accounts} label="Cuenta" name="account" required disabled={!!editor.review} value={selected} onChange={setSelected}/>
   } />;
 }
 

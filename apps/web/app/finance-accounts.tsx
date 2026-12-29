@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { cashStatistics, cents, decimal, type Account, type Balance } from '@salarivo/finance';
 import { dateLabel, periodLabel, timestampLabel } from './format';
 import { MoneyValue, SensitiveValue, usePrivacyMode } from './privacy-mode';
+import { orderedProducts } from './finance-identity';
+import { AccountFace, BankGroups, WalletOverview, preference } from './finance-wallet';
+import wallet from './finance-wallet.module.css';
 import { currencies, type Workspace } from './finance-controls';
 import styles from './finance.module.css';
 import view from './finance-accounts.module.css';
@@ -20,11 +23,15 @@ const treatmentLabels = {
 export function Accounts(workspace: Workspace & { focusId?:string }) {
   const { data, summary, open } = workspace;
   const { enabled: hidden } = usePrivacyMode();
-  const active = data.accounts.filter(a => !a.archived);
+  const active = orderedProducts(data.accounts.filter(a => !a.archived));
+  const [mode,change] = useState<'all'|'money'|'invest'|'bank'>('all');
+  const [drag,start] = useState('');
+  const compact = data.settings[0]?.accountView==='compact';
+  const update = (patch:Partial<ReturnType<typeof preference>>) => void workspace.save({settings:[{...preference(data),...patch}]});
   const archived = data.accounts.filter(a => a.archived);
   const cash = active.filter(a => a.type !== 'investment');
   const investments = active.filter(a => a.type === 'investment');
-  const groups = currencies.filter(c => active.some(a => a.currency === c));
+
   const balances = new Map<string, Balance[]>();
   for (const b of data.balances) {
     if (!balances.has(b.accountId)) balances.set(b.accountId, []);
@@ -33,7 +40,44 @@ export function Accounts(workspace: Workspace & { focusId?:string }) {
   const state = new Map(summary.accounts.map(a => [a.id, a]));
   const render = (account: Account) => <AccountRow key={account.id} workspace={workspace} account={account} focused={workspace.focusId === account.id}
     current={state.get(account.id)!} canTransfer={active.length > 1} cuts={balances.get(account.id) ?? []} />;
+  const list = (rows:Account[]) => {
+    function allowed(i:number,j:number) { return !!rows[i] && !!rows[j] && i!==j && !!rows[i].favorite===!!rows[j].favorite; }
+    function move(i:number,j:number){
+      if (hidden || workspace.busy || !allowed(i,j)) return;
+      const sorted = [...rows];sorted.splice(j,0,...sorted.splice(i,1));
+      void workspace.save({accounts:sorted.flatMap((a,order)=>order===a.order ? [] : [{...a,order}])},'Orden guardado');
+    }
+    return <div className={compact?wallet.list:wallet.grid}>{rows.map((a,i)=>
+      <div key={a.id} className={wallet.product}
+        onDragOver={e=>{if(allowed(rows.findIndex(b=>b.id===drag),i))e.preventDefault();}}
+        onDrop={e=>{e.preventDefault();move(rows.findIndex(b=>b.id===drag),i);start('');}}>
+        <div draggable={!hidden && rows.length>1 && !workspace.busy} onDragStart={e=>{e.dataTransfer.setData('text/plain','');start(a.id);}}
+          onDragEnd={()=>start('')}>{render(a)}</div>
+        {!hidden && <div className={wallet.tools}>
+          <button type="button" aria-label="Favorita" aria-pressed={!!a.favorite} onClick={()=>void workspace.save({accounts:[{...a,favorite:!a.favorite}]})}>{a.favorite?'★':'☆'}</button>
+          {rows.length>1 && <>
+            <button type="button" aria-label="Subir cuenta" disabled={!allowed(i,i-1)} onClick={()=>move(i,i-1)}>↑</button>
+            <button type="button" aria-label="Bajar cuenta" disabled={!allowed(i,i+1)} onClick={()=>move(i,i+1)}>↓</button>
+          </>}
+          <button type="button" onClick={()=>void workspace.save({accounts:[{...a,hidden:!a.hidden}]})}>
+            {a.hidden?'Mostrar en inicio':'Ocultar del inicio'}</button>
+        </div>}
+      </div>)}</div>;
+  };
   return <>
+    <div className={wallet.nav}>
+      <div className={wallet.filters}>
+        {([['all','Todas'],['money','Mi dinero'],['invest','Inversiones'],['bank','Por entidad']] as const).map(([key,title])=>
+          <button type="button" key={key} aria-pressed={mode===key} onClick={()=>change(key)}>{title}</button>)}
+        <button type="button" onClick={()=>workspace.navigate('cards')}>Tarjetas →</button>
+      </div>
+      {!hidden && <div className={wallet.display}>
+        <button className="text-button" onClick={()=>update({accountView:compact?'cards':'compact'})}>
+          {compact?'Vista de tarjetas':'Compacta'}</button>
+        <label className={styles.check}><input type="checkbox" checked={!!data.settings[0]?.hideLast4}
+          onChange={e=>update({hideLast4:e.target.checked})}/>Ocultar últimos 4 dígitos</label>
+      </div>}
+    </div>
     {!hidden && <div className={styles.actions}>
       <button className="button primary" onClick={() => open({ type: 'account' })}>Agregar cuenta</button>
       <button className="button secondary" onClick={() => open({ type: 'account', investment: true })}>Agregar inversión</button>
@@ -43,30 +87,18 @@ export function Accounts(workspace: Workspace & { focusId?:string }) {
       <div className="panel-heading"><h2>¿Dónde tenés tu dinero?</h2></div>
       <p>Agregá tu banco, una billetera o efectivo. Podés registrar un saldo por moneda sin contar ese dinero como ingreso.</p>
     </section>}
-    {active.length > 1 && <section className="panel">
-      <div className="panel-heading"><h2>Tu dinero hoy</h2></div>
-      {groups.map(currency => {
-        const total = summary[currency];
-        const hasInvestment = investments.some(a => a.currency === currency);
-        const partial = summary.accounts.some(a => a.currency === currency && !a.archived && a.amount === null);
-        return <div key={currency} className={view.totals}>
-          <div className={styles.metric}>Total de activos<strong>{total.assets === null ? 'Sin saldo' : <MoneyValue currency={currency} value={total.assets} />}</strong></div>
-          {hasInvestment && <div>Del total, invertido<strong>{summary.accounts.some(a => a.currency === currency && a.investment && !a.archived && a.amount !== null)
-            ? <MoneyValue currency={currency} value={total.invested} /> : 'Sin valor registrado'}</strong></div>}
-          <div>Antes de pagos<strong><MoneyValue currency={currency} value={total.liquid} /></strong></div>
-          {partial && <small>Subtotal en {currency}. Faltan saldos por registrar.</small>}
-        </div>;
-      })}
-      <small>Los activos incluyen cuentas e inversiones. Para calcular cuánto podés gastar, tomamos solo los saldos que elegiste y restamos tus compromisos.</small>
-    </section>}
-    {!!cash.length && <section className="panel"><div className="panel-heading"><h2>Tus cuentas</h2></div>{cash.map(render)}</section>}
-    {!!investments.length && <section className="panel"><div className="panel-heading"><h2>Inversiones</h2></div>{investments.map(render)}</section>}
+    {mode==='bank'?<BankGroups workspace={workspace}/>:<>
+      {mode!=='invest' && !!cash.length && <section className={wallet.section} aria-label="Tus cuentas">{list(cash)}</section>}
+      {mode!=='money' && !!investments.length && <section className={wallet.section}><h2>Inversiones</h2>{list(investments)}</section>}
+      {mode==='invest' && !investments.length && <p>Podés sumar fondos, plazos fijos u otras inversiones.</p>}
+    </>}
+    <WalletOverview workspace={workspace}/>
     {!!archived.length && <details className={'panel ' + styles.extra}><summary>Archivadas ({archived.length})</summary>{archived.map(render)}</details>}
     <CashHistory {...workspace} />
   </>;
 }
 
-function AccountRow({ workspace: { open, summary, navigate }, account, cuts, current, canTransfer, focused }: {
+function AccountRow({ workspace: { open, summary, navigate, data }, account, cuts, current, canTransfer, focused }: {
   workspace: Workspace; account: Account; focused:boolean; cuts: Balance[]; current: Workspace['summary']['accounts'][number]; canTransfer: boolean;
 }) {
   const { enabled: hidden } = usePrivacyMode();
@@ -83,28 +115,24 @@ function AccountRow({ workspace: { open, summary, navigate }, account, cuts, cur
   const review = (b: Balance) => open({ type: 'balance', account, review: b });
   const go = (movementId: string) => navigate('movements', { ids: [movementId], allPeriods: true });
   return <article className={view.account} ref={row}>
-    <button type="button" className={view.heading} onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
-      <span><strong><SensitiveValue value={account.label} /></strong>
-        <small>{account.type ? accountTypes[account.type] : 'Cuenta'} · {currency}
-          {account.bank && account.bank !== account.label && <> · <SensitiveValue value={account.bank} /></>}</small>
-      </span>
-      <span>{current.amount === null ? 'Sin saldo registrado' : <strong>{amount(current.amount)}</strong>}
-        <small>{archived ? 'Archivada' : current.included ? 'Incluida en el disponible' : 'Fuera del disponible'}</small></span>
+    <button type="button" className={wallet.faceButton} onClick={()=>setExpanded(!expanded)} aria-expanded={expanded}>
+      <AccountFace account={account} amount={current.amount} current={current} compact={data.settings[0]?.accountView==='compact'} hideLast4={data.settings[0]?.hideLast4}/>
     </button>
     {investment && <div className={styles.line}>
       {investment.liquidity && investment.liquidity !== 'excluded' && <span>{liquidityLabels[investment.liquidity]}</span>}
       {investment.maturity && <span>Vence {dateLabel(investment.maturity)}</span>}
     </div>}
     {!archived && current.habitHeld !== '0.00' && <button className={styles.listButton} onClick={()=>navigate('habits')}>Separado por hábitos {amount(current.habitHeld)}</button>}
-    {!archived && current.reserved !== '0.00' && <div className={styles.line}>Reservado{amount(current.reserved)}</div>}
-    {current.included && current.available !== null && (current.reserved !== '0.00' || current.habitHeld !== '0.00' || investment) &&
-      <div className={styles.line}>Disponible en esta cuenta<strong>{amount(current.available)}</strong></div>}
-    <div className={styles.line}>
+    <div className={wallet.status} data-expanded={expanded}>
       <small>{current.at ? 'Actualizado el ' + timestampLabel(current.at) : 'Falta el saldo inicial'}</small>
+      <small>{archived?'Archivada':current.included?'Incluida en el disponible':'Fuera del disponible'}{pending.length?' · Para revisar':''}</small>
+    </div>
+    <div className={styles.actions+' '+wallet.quick} data-expanded={expanded}>
+      {!hidden && !archived && !investment && <button className="button compact" onClick={()=>open({type:'entry',kind:'expense',accountId:account.id,currency})}>Agregar gasto</button>}
       {!hidden && !archived && <button className="button compact" onClick={adjust}>{investment ? 'Actualizar inversión' : 'Ajustar saldo'}</button>}
     </div>
     {!hidden && !archived && pending.length > 0 && <button className="text-button" onClick={() => review(pending[0])}>Revisar diferencia de saldo ({pending.length})</button>}
-    <div className={styles.actions}>
+    <div className={styles.actions+' '+wallet.more} data-expanded={expanded}>
       <button className="text-button" onClick={() => navigate('movements', { accountId: account.id, allPeriods: true })}>Ver movimientos</button>
       <button className="text-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Ver menos' : 'Más opciones'}</button>
     </div>
@@ -112,7 +140,7 @@ function AccountRow({ workspace: { open, summary, navigate }, account, cuts, cur
       {!hidden && <div className={styles.actions}>
         {!archived && <>
           {!investment && <>
-            <button className="button compact" onClick={() => open({ type: 'entry', kind: 'expense', accountId: account.id, currency })}>Agregar gasto</button>
+            {account.alias && <SensitiveValue value={account.alias}/>}
             <button className="button compact" onClick={() => open({ type: 'entry', kind: 'income', accountId: account.id, currency })}>Agregar ingreso</button>
           </>}
           {canTransfer && <button className="button compact" onClick={() => open({ type: 'transfer', account })}>{investment ? 'Retirar a otra cuenta' : 'Transferir'}</button>}

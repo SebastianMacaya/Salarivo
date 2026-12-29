@@ -13,6 +13,18 @@ La ruta `/?section=finance` monta el módulo React bajo la identidad de la sesi�
 
 La migración 034 crea `finance_books`, `finance_changes` y `finance_records`. La sesión y las claves de usuario delimitan los datos. El conjunto se valida dentro de la misma transacción que marca versiones anteriores y agrega las nuevas. Se conserva el historial de correcciones. La eliminación de la cuenta alcanza las tres tablas. Los vínculos con documentos pueden desaparecer sin borrar los movimientos. Ver [retención](../privacy/data-retention.md).
 
+### Cuentas, tarjetas y preferencias
+
+El [modelo](../../packages/finance/src/model.ts) guarda campos opcionales en las versiones existentes de cada cuenta y tarjeta. La entidad, el alias, el producto, los colores, el estilo, el orden, la marca de favorita y la visibilidad pertenecen al libro del titular. Un préstamo también puede identificar a su entidad. La vista de cuentas, la opción de ocultar terminaciones y las cuentas preferidas para gastos e ingresos se guardan en el registro de configuración del calendario. La [API](../../apps/api/src/finance-validation.ts) verifica que las referencias pertenezcan al mismo libro. La exportación de privacidad conserva la clave pública de la entidad como `institution` y omite los UUID de los vínculos internos.
+
+Los colores usan `#RRGGBB`. Logo, ícono y estilo se expresan como claves locales de catálogo. Solo se admite una terminación opcional de cuatro dígitos en `last4`. El esquema rechaza campos para números completos, PIN o códigos de seguridad y filtra secuencias largas de dígitos en los nombres y alias recibidos. Las validaciones de texto se aplican al guardar el registro editado para permitir que el resto del libro siga operando con versiones previas.
+
+La tarjeta sin tipo conserva el tratamiento histórico de crédito titular. Una adicional apunta directamente a la titular mediante `additionalOf`. Los resúmenes, consumos y presupuestos con `cardId` se vinculan a la titular. La tarjeta de débito o prepaga requiere una cuenta propia y comparte su saldo. El formato virtual es independiente del tipo de financiación. Límite y crédito disponible son importes informados por separado, con moneda explícita. Ninguno aporta saldo ni se calcula por diferencia. Ocultar un producto (`hidden`) o cambiar el estado visual de una tarjeta conserva los compromisos y el dinero disponible. El archivo de la cuenta y su exclusión del disponible siguen las reglas del motor.
+
+El [catálogo de entidades y redes](../finance-identities.md) es local y común a todos. La interfaz resuelve primero la clave elegida. Para registros anteriores admite coincidencias inequívocas por texto. Esas sugerencias se guardan al confirmar el formulario. La personalización solo selecciona colores hexadecimales y estilos locales. El resumen agrupa importes exactos por moneda y calcula porcentajes sobre los positivos visibles, con el saldo total del motor como referencia independiente. El patrimonio conocido resta a los activos los saldos de deuda informados de préstamos activos y los resúmenes pendientes confirmados, sin descontar nuevamente sus consumos o adicionales.
+
+La importación Visa sigue el circuito local de revisión. Usa emisor, red, fecha de cierre, vencimiento y terminaciones de titular o adicionales cuando hay evidencia. Una coincidencia ambigua requiere selección. Los roles detectados no crean titulares ni autorizan guardar consumos automáticamente.
+
 ## Cálculos y fuentes
 
 El [motor compartido](../../packages/finance/src/engine.ts) usa centavos enteros y cadenas decimales. Calcula ARS y USD por separado. Los registros anteriores conservan sus valores y las cuentas activas sin tipo siguen participando del disponible.

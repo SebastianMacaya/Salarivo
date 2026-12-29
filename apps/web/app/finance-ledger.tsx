@@ -1,8 +1,10 @@
 import { RentalRow, RentalPayment } from './finance-rental';
 import { FinanceAttachments } from './finance-attachments';
+import { SourcePicker } from './finance-source-picker';
+import { BrandMark } from './finance-identity';
 import { Fragment, useMemo, useState } from 'react';
 import {
-  amountOf, buenosAiresDate, cents, decimal, financialPeriod, isCardLine,
+  amountOf, buenosAiresDate, cents, decimal, financialPeriod, isCardLine, isCreditCard,
   type Currency, type Movement, type Transfer,
 } from '@salarivo/finance';
 import { canMark, mark, personalUses } from './finance-habit-mark';
@@ -109,7 +111,7 @@ function TransferRow({workspace:{data,open},row}: {workspace:Workspace;row:Trans
     <div className={styles.flex}>
       <div className={styles.line}><strong>{row.reversed ? 'Transferencia revertida' : from.type === 'investment' ? 'Retiro de inversión' : to.type === 'investment' ? 'Aporte a inversión' : 'Transferencia propia'}</strong>
         <MoneyValue currency={from.currency} value={row.amount} /></div>
-      <small><SensitiveValue value={from.label} /> → <SensitiveValue value={to.label} /> · Recibiste <MoneyValue currency={to.currency} value={row.received} /></small>
+      <small><span className={styles.actions}>{!hidden && <BrandMark entity={from} size={26}/>}<SensitiveValue value={from.label} /> → {!hidden && <BrandMark entity={to} size={26}/>}<SensitiveValue value={to.label} /></span> · Recibiste <MoneyValue currency={to.currency} value={row.received} /></small>
       {row.fee && <small>Comisión <MoneyValue currency={from.currency} value={row.fee} /></small>}
       {!hidden && !row.reversed && <button className="text-button" onClick={() => open({type:'reverse', transfer:row})}>Revertir transferencia</button>}
     </div>
@@ -214,11 +216,13 @@ export function Movements(workspace: Workspace & { filters: Filters; onUploadRec
         <option value="">Todos</option><option value="unclassified">{unclassified}</option><option value="overdue">Vencido</option><option value="estimated">Por confirmar</option>
         {Object.entries(statusLabels).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label>
       <label>Categoría<select value={category} onChange={e => setCategory(e.target.value)}><option value="">Todas</option><CategoryOptions data={data} /></select></label>
-      <label>Cuenta<select value={account} onChange={e => setAccount(e.target.value)}><option value="">Todas</option>
-        {data.accounts.map((a,i) => <option key={a.id} value={a.id}>{hidden ? 'Cuenta ' + (i+1) : a.label}</option>)}</select></label>
+      {!hidden ? <SourcePicker workspace={workspace} label="Cuenta" empty="Todas" accounts={data.accounts}
+        value={account} onChange={setAccount}/> : <label>Cuenta<select value={account} onChange={e => setAccount(e.target.value)}><option value="">Todas</option>
+        {data.accounts.map((a,i) => <option key={a.id} value={a.id}>{'Cuenta ' + (i+1)}</option>)}</select></label>}
       {!ids && !filters.cash && <label className={styles.check}><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)} />Todos los períodos</label>}
-      <label>Tarjeta<select value={card} onChange={e => setCard(e.target.value)}><option value="">Todas</option>
-        {data.cards.map((c,i) => <option key={c.id} value={c.id}>{hidden ? 'Tarjeta ' + (i + 1) : c.label}</option>)}</select></label>
+      {!hidden ? <SourcePicker workspace={workspace} label="Tarjeta" empty="Todas" cards={data.cards.filter(isCreditCard)}
+        value={card} onChange={setCard}/> : <label>Tarjeta<select value={card} onChange={e => setCard(e.target.value)}><option value="">Todas</option>
+        {data.cards.map((c,i) => <option key={c.id} value={c.id}>{'Tarjeta ' + (i+1)}</option>)}</select></label>}
       <label>Operación o vencimiento<input type="date" value={date} onChange={e => setDate(e.target.value)} /></label>
       <button type="button" className="text-button" onClick={() => { setSelected([]); setPage(1); setQuery(''); setDate(''); setKind(''); setStatus(''); setCategory(''); setCurrency(''); setCard(''); setAccount(''); setAll(false); navigate('movements'); }}>Ver todos</button>
     </div>
@@ -242,6 +246,8 @@ export function Movements(workspace: Workspace & { filters: Filters; onUploadRec
       const parts = group ? byGroup.get(group.items[0].id)! : [row];
       const children = parts.map(row=>{
       const {entry:m,accounts:accountNames} = row;
+      const product = data.cards.find(c=>c.id===m.cardId) ?? accounts.get(payments.get(m.id)?.[0]?.accountId ?? m.accountId ?? m.reserveAccountId ?? '')
+        ?? data.loans.find(l=>l.id===m.loanId);
       const raw = data.movements.find(r => r.id === m.id)!;
       return <Fragment key={m.id}>
         <article className={styles.movement}>
@@ -249,7 +255,7 @@ export function Movements(workspace: Workspace & { filters: Filters; onUploadRec
             onChange={e => setSelected(e.target.checked ? [...selected, m.id] : selected.filter(x => x !== m.id))} />}
           <div className={styles.flex}>
             <div className={styles.line}>
-              <strong><SensitiveValue value={m.label} /> {m.installment && <small>Cuota {m.installment}/{m.total}</small>}</strong>
+              <strong className={styles.actions}>{product && !hidden && <BrandMark entity={product} size={28}/>}<SensitiveValue value={m.label} /> {m.installment && <small>Cuota {m.installment}/{m.total}</small>}</strong>
               <strong><MoneyValue value={m.amount} currency={m.currency} /></strong>
             </div>
             <small>{kinds[m.kind]}{m.merchant && m.merchant !== m.label && <> · <SensitiveValue value={m.merchant} /></>}{m.group && <> · <SensitiveValue value={m.group} /></>}{accountNames && <> · <SensitiveValue value={accountNames} /></>}</small>

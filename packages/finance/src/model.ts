@@ -2,8 +2,15 @@ export type Currency = "ARS" | "USD";
 export type Money = string;
 export const initialRecordLimit = 1000;
 export type RecordMeta = { id: string; createdAt?: string; updatedAt?: string };
-export type Account = RecordMeta & {
-  label: string; bank?: string; currency: Currency; archived?: boolean; notes?: string;
+export type Appearance = {
+  primary?: string; secondary?: string; style?: string; icon?: string; logo?: string;
+};
+type WalletItem = RecordMeta & {
+  label: string; bank?: string; institutionId?: string; appearance?: Appearance; last4?: string;
+  favorite?: boolean; order?: number; hidden?: boolean; archived?: boolean;
+};
+export type Account = WalletItem & {
+  currency: Currency; alias?: string; product?: string; notes?: string;
   type?: "bank" | "wallet" | "cash" | "investment" | "other";
   excluded?: boolean;
   investment?: {
@@ -16,9 +23,16 @@ export type Balance = RecordMeta & {
   difference?: Money; treatment?: "correction" | "review" | "expense" | "income" | "linked";
   movementId?: string; paymentId?: string;
 };
-export type Card = RecordMeta & {
-  label: string; bank?: string; holder?: string; additional?: string[]; archived?: boolean;
+export type Card = WalletItem & {
+  holder?: string; additional?: string[]; additionalOf?: string;
+  kind?: "credit" | "debit" | "prepaid"; virtual?: boolean; status?: "active" | "paused" | "expired";
+  network?: string; customNetwork?: string; tier?: string; accountId?: string; currencies?: Currency[];
+  close?: string; due?: string; limit?: Money; available?: Money; limitCurrency?: Currency; sharedLimit?: boolean;
 };
+// Legacy cards own their statement. Supplementary cards share the primary card's debt.
+export function isCreditCard(card: Card): boolean {
+  return (card.kind ?? "credit") === "credit" && !card.additionalOf;
+}
 export type Category = RecordMeta & { label: string; archived?: boolean; parentId?: string };
 export type Rule = RecordMeta & { pattern: string; categoryId: string; archived?: boolean };
 export type MovementKind = "income" | "expense" | "purchase" | "refund" | "statement"
@@ -124,7 +138,7 @@ export type Transfer = RecordMeta & {
   fee?: Money; rate?: string; capital?: Money;
 };
 export type Loan = RecordMeta & {
-  label: string; currency: Currency; bank?: string; principal: Money;
+  label: string; currency: Currency; bank?: string; institutionId?: string; principal: Money;
   type: "fixed" | "variable" | "uva"; total: number; paid: number;
   lastPaid?: Money; debt?: Money; interest?: Money; referenceDate?: string; notes?: string; archived?: boolean;
   payoffStatus?: "planned" | "requested" | "quoted" | "discarded";
@@ -137,6 +151,7 @@ export type Rate = RecordMeta & { label: string; buy: string; sell: string; at: 
 export type Settings = RecordMeta & {
   mode: "calendar" | "payday"; businessDays: number; holidays: string[]; workdays: string[];
   paydays: string[]; carry: boolean; basePeriod?: string;
+  accountView?: "cards" | "compact"; hideLast4?: boolean; expenseAccountId?: string; incomeAccountId?: string;
 };
 export type Scenario = RecordMeta & {
   label: string; type: "salary" | "rent"; currency: Currency;

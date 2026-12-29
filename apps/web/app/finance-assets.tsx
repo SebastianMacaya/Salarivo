@@ -1,11 +1,14 @@
 import { useState } from 'react';
 import {
-  addMonths, amountOf, cardStatistics, isCardLine, loanStatus, ratio, type Currency, type Movement,
+  addMonths, amountOf, cardStatistics, isCardLine, isCreditCard, loanStatus, ratio, type Card, type Currency, type Movement,
 } from '@salarivo/finance';
 import { dateLabel, periodLabel } from './format';
 import { MoneyValue, SensitiveValue, usePrivacyMode } from './privacy-mode';
 import { Empty, Progress, categoryName, statusLabels, type Item, type Workspace } from './finance-controls';
 import { CurrencyChoice } from './finance-ledger';
+import { BrandMark, institutionOf, orderedProducts } from './finance-identity';
+import { CardFace, CreditLimit, statuses } from './finance-card-face';
+import ui from './finance-card.module.css';
 import styles from './finance.module.css';
 import view from './finance-accounts.module.css';
 
@@ -56,10 +59,63 @@ function PaymentActions({ item, workspace: { open, data } }: { item: Item; works
   </div>;
 }
 
+function active(card: Card) {
+  return !card.archived && (!card.status || card.status === 'active');
+}
+
+function LinkedCard({ card, workspace, currency }: { card: Card; workspace: Workspace; currency: Currency }) {
+  const { summary, data, open, navigate } = workspace;
+  const { enabled: hidden } = usePrivacyMode();
+  const primary = data.cards.find(c => c.id === card.additionalOf);
+  if (primary) {
+    const holder = card.holder || card.label;
+    return <>
+      <div>Resumen de <strong><SensitiveValue value={primary.label} /></strong>
+        <small>Los consumos de la adicional se pagan con la titular.</small></div>
+      <div className={styles.actions}>
+        {!hidden && active(card) && active(primary) && <>
+          <button className="button compact" onClick={() => open({ type: 'entry', kind: 'purchase', cardId: primary.id, holder, currency })}>Agregar consumo</button>
+          <button className="button compact" onClick={() => open({ type: 'entry', kind: 'installment', cardId: primary.id, holder, currency })}>+ Cuotas</button>
+        </>}
+        <button className="text-button" onClick={() => navigate('movements', { cardId: primary.id, currency })}>Ver consumos de la titular</button>
+      </div>
+    </>;
+  }
+  const account = summary.accounts.find(a => a.id === card.accountId);
+  if (!account) return <Empty>Revisá la cuenta asociada.</Empty>;
+  const money = (value: string | null) => value === null ? 'Sin saldo registrado' : <MoneyValue currency={account.currency} value={value} />;
+  return <>
+    <div>Cuenta asociada · <strong><SensitiveValue value={data.accounts.find(item => item.id === account.id)?.label} /></strong>
+      <small>{account.archived ? 'Cuenta archivada' : 'Comparte el saldo de la cuenta.'}</small></div>
+    <div className={ui.metrics}>
+      <div>Saldo · {account.currency}<strong>{money(account.amount)}</strong></div>
+      {account.included && account.available !== null && <div>Disponible<strong>{money(account.available)}</strong></div>}
+    </div>
+    <div className={styles.actions}>
+      {!hidden && active(card) && !account.archived && <button className="button primary" onClick={() =>
+        open({ type: 'entry', kind: 'expense', accountId: account.id, currency: account.currency })}>Agregar gasto</button>}
+      <button className="text-button" onClick={() => navigate('movements', { accountId: account.id, allPeriods: true })}>Ver movimientos de la cuenta</button>
+    </div>
+  </>;
+}
+
 export function Cards(workspace: Workspace) {
   const { data, summary, open, navigate, period } = workspace;
   const { enabled: hidden } = usePrivacyMode();
   const [currency, setCurrency] = useState<Currency>(() => summary.items.find(m => m.cardId && !m.cancelled)?.currency ?? 'ARS');
+  const [drag, setDrag] = useState<string>();
+  const cards = orderedProducts(data.cards);
+  const owners = cards.filter(isCreditCard);
+  function canMove(from: number, to: number) {
+    return !!cards[from] && !!cards[to] && !!cards[from].favorite === !!cards[to].favorite;
+  }
+  function move(from: number, to: number) {
+    if (workspace.busy || from === to || !canMove(from, to)) return;
+    const ordered = [...cards];
+    ordered.splice(to, 0, ...ordered.splice(from, 1));
+    const changes = ordered.flatMap((card, order) => card.order === order ? [] : [{ ...card, order }]);
+    void workspace.save({ cards: changes }, 'Orden de tarjetas guardado');
+  }
   const money = (value?: string | null) => value == null ? 'Por confirmar' : <MoneyValue value={value} currency={currency} />;
   const openRow = (m: Movement) => open({ type: 'entry', item: data.movements.find(r => r.id === m.id), kind: m.kind });
   const next = addMonths(period, 1);
@@ -71,19 +127,59 @@ export function Cards(workspace: Workspace) {
   </button>;
   return <>
     <div className={styles.line}>
-      {!!data.cards.length && <CurrencyChoice value={currency} change={setCurrency} />}
+      {!!owners.length && <CurrencyChoice value={currency} change={setCurrency} />}
       {!hidden && <div className={styles.actions}>
         <button className="button primary" onClick={() => open({ type: 'card' })}>Agregar tarjeta</button>
-        {!!data.cards.length && <button className="button secondary" onClick={() => navigate('import')}>Importar resumen</button>}
+        <button className="button secondary" onClick={() => navigate('import')}>Importar resumen</button>
       </div>}
     </div>
     {!data.cards.length && <Empty>Agregá tu tarjeta por alias para registrar consumos, cuotas y resúmenes.</Empty>}
-    <div className={styles.grid}>{data.cards.map(card => {
+    <div className={styles.grid}>{cards.map((card, index) => {
+      const product = <>
+        <div draggable={!hidden && !workspace.busy && cards.length > 1}
+          onDragStart={event => { event.dataTransfer.setData('text/plain', ''); setDrag(card.id); }}
+          onDragEnd={() => setDrag(undefined)}>
+          <CardFace card={card} hideLast4={data.settings[0]?.hideLast4} />
+        </div>
+        {!hidden && <div className={ui.toolbar}>
+          <button type="button" aria-label="Favorita" aria-pressed={!!card.favorite} disabled={workspace.busy}
+            onClick={() => void workspace.save({ cards: [{ ...card, favorite: !card.favorite }] })}>{card.favorite ? '★' : '☆'}</button>
+          {cards.length > 1 && <>
+            <button type="button" aria-label="Subir tarjeta" disabled={workspace.busy || !canMove(index, index - 1)}
+              onClick={() => move(index, index - 1)}>↑</button>
+            <button type="button" aria-label="Bajar tarjeta" disabled={workspace.busy || !canMove(index, index + 1)}
+              onClick={() => move(index, index + 1)}>↓</button>
+          </>}
+          <button type="button" onClick={() => open({ type: 'card', card })}>Editar tarjeta</button>
+        </div>}
+        {(card.archived || card.hidden || card.sharedLimit || card.status && card.status !== 'active') && <div className={styles.actions}>
+          {card.archived && <span className={styles.badge}>Archivada</span>}
+          {card.hidden && <span className={styles.badge}>Oculta del inicio</span>}
+          {card.sharedLimit && <span className={styles.badge}>Límite compartido</span>}
+          {card.status && card.status !== 'active' && <span className={styles.amber}>{statuses[card.status]}</span>}
+        </div>}
+      </>;
+      const actions = {
+        onDragOver: (event: React.DragEvent) => { if (drag && canMove(cards.findIndex(c => c.id === drag), index)) event.preventDefault(); },
+        onDrop: (event: React.DragEvent) => {
+          if (!drag || hidden) return;
+          event.preventDefault();
+          move(cards.findIndex(c => c.id === drag), index); setDrag(undefined);
+        },
+      };
+      if (!isCreditCard(card)) return <article key={card.id} className={'panel ' + ui.listing} {...actions}>
+        {product}<LinkedCard card={card} workspace={workspace} currency={currency} />
+      </article>;
       const stats = cardStatistics(summary, card.id, currency);
+      const other = currency === 'ARS' ? 'USD' : 'ARS';
+      const secondary = cardStatistics(summary, card.id, other);
+      const alternate = secondary.statement;
       const bill = stats.statement;
       const historical = bill?.status === 'control';
       const cardRows = rows.filter(m => m.cardId === card.id);
-      const otherBills = cardRows.filter(m => m.kind === 'statement' && m.included && m.id !== bill?.id);
+      const otherBills = cardRows.filter(m => m.kind === 'statement' && m.included && m.id !== bill?.id &&
+        (m.status === 'pending' || m.status === 'partial')).sort((a, b) => (a.due ?? a.period).localeCompare(b.due ?? b.period));
+      const nearest = !bill || historical || bill.status === 'paid' ? otherBills[0] : undefined;
       const lines = cardRows.filter(m => isCardLine(m) && !m.excluded);
       // A confirmed statement owns its lines. Only show purchases outside it
       // as upcoming, using the same cycle and unbilled flags as the engine.
@@ -93,10 +189,16 @@ export function Cards(workspace: Workspace) {
       const purchases = upcoming.filter(m => m.kind === 'purchase' || m.kind === 'installment' && m.installment === 1);
       const earlier = upcoming.filter(m => m.kind === 'installment' && m.installment !== 1);
       const adjustments = upcoming.filter(m => m.kind === 'adjustment' || m.kind === 'refund');
-      return <article key={card.id} className="panel">
-        <div className="panel-heading"><h2><SensitiveValue value={card.label} />{card.archived && ' · Archivada'}</h2>
-          {!hidden && <button className="text-button" onClick={() => open({ type: 'card', card })}>Editar tarjeta</button>}</div>
-        {card.bank && <small><SensitiveValue value={card.bank} /></small>}
+      return <article key={card.id} className={'panel ' + ui.listing} {...actions}>
+        {product}
+        {(stats.total || secondary.total) && <div className={ui.metrics}>
+          {stats.total && <div>Consumos · {currency}<strong>{money(stats.total)}</strong></div>}
+          {secondary.total && <div>Consumos · {other}<strong><MoneyValue value={secondary.total} currency={other} /></strong></div>}
+        </div>}
+        {(card.close && card.close !== bill?.close || card.due && card.due !== bill?.due) && <div className={ui.metrics}>
+          {card.close && card.close !== bill?.close && <div>Cierre informado<strong>{dateLabel(card.close)}</strong></div>}
+          {card.due && card.due !== bill?.due && <div>Vencimiento informado<strong>{dateLabel(card.due)}</strong></div>}
+        </div>}
         {bill && <div className={styles.note}>
           <strong>{historical ? 'Resumen histórico' : bill.status === 'paid' ? 'Resumen pagado' : 'Próximo pago'} · {periodLabel(period)}</strong>
           <strong className={view.amount}>{money(historical || bill.status === 'paid' || bill.amount === null ? bill.amount : bill.remaining)}</strong>
@@ -106,6 +208,7 @@ export function Cards(workspace: Workspace) {
             {bill.excluded && <small>Fuera de tu proyección.</small>}
             <div className={styles.line}>Ya pagaste{money(bill.paid)}</div>
             <div className={styles.line}>Reservado{money(bill.reservedRemaining)}</div>
+            {bill.amount !== null && <div className={styles.line}>Pendiente{money(bill.remaining)}</div>}
             {bill.status === 'partial' && <small>Total del resumen · {money(bill.amount)}</small>}
             <PaymentActions item={bill} workspace={workspace} />
           </>}
@@ -116,15 +219,26 @@ export function Cards(workspace: Workspace) {
           </div>
         </div>}
         {!bill && <Empty>Todavía no cargaste el resumen de {periodLabel(period)} en {currency}.</Empty>}
+        {nearest && <div className={styles.note}>
+          <strong>Pendiente de {periodLabel(nearest.period)} · {money(nearest.amount === null ? null : nearest.remaining)}</strong>
+          <small>{dueLabel(nearest)}{nearest.certainty === 'estimated' && ' · Estimado'}</small>
+          <div className={styles.line}>Reservado{money(nearest.reservedRemaining)}</div>
+          <PaymentActions item={nearest} workspace={workspace} />
+        </div>}
+        {alternate && alternate.included && (alternate.status === 'pending' || alternate.status === 'partial') &&
+          <button className={styles.line} onClick={() => setCurrency(other)}>
+            <span>Pendiente · {other}<small>{dueLabel(alternate)}{alternate.certainty === 'estimated' && ' · Estimado'}</small></span>
+            <strong>{alternate.amount === null ? 'Por confirmar' : <MoneyValue value={alternate.remaining} currency={other} />} →</strong>
+          </button>}
         {!!otherBills.length && <button className="text-button" onClick={() => navigate('commitments', { ids: otherBills.map(m => m.id) })}>
           Ver resúmenes pendientes de otros períodos ({otherBills.length})
         </button>}
         <div className={styles.actions}>
-          {!hidden && !card.archived && <>
+          {!hidden && active(card) && <>
             <button className="button compact" onClick={() => open({ type: 'entry', kind: 'purchase', cardId: card.id, currency })}>Agregar consumo</button>
             <button className="button compact" onClick={() => open({ type: 'entry', kind: 'installment', cardId: card.id, currency })}>+ Cuotas</button>
-            {!bill && <button className="button compact" onClick={() => open({ type: 'entry', kind: 'statement', cardId: card.id, currency })}>Cargar resumen</button>}
           </>}
+          {!hidden && !bill && !card.archived && <button className="button compact" onClick={() => open({ type: 'entry', kind: 'statement', cardId: card.id, currency })}>Cargar resumen</button>}
           <button className="text-button" onClick={() => navigate('movements', { cardId: card.id, currency })}>Ver consumos</button>
         </div>
         {!!upcoming.length && <div className={view.section}>
@@ -142,6 +256,7 @@ export function Cards(workspace: Workspace) {
           <small>Incluyen las del próximo período. No las sumes al pago actual.</small>
           <button className="text-button" onClick={() => detail(later.map(m => m.id), true)}>Ver cuotas</button>
         </div>}
+        <CreditLimit card={card} confirmed={currency === card.limitCurrency ? stats.total : secondary.total} />
         {!!stats.items.length && <details className={styles.extra}>
           <summary>Detalle de {periodLabel(period)}{stats.partial && ' · Para revisar'}</summary>
           {bill && <small>{bill.reconciled ? 'Revisado con el resumen' : 'Falta revisar el resumen'}</small>}
@@ -169,7 +284,7 @@ export function Cards(workspace: Workspace) {
         </details>}
       </article>;
     })}</div>
-    {data.cards.length > 1 && rows.some(m => m.kind === 'installment' && m.period >= period) && <section className="panel">
+    {owners.length > 1 && rows.some(m => m.kind === 'installment' && m.period >= period) && <section className="panel">
       <div className="panel-heading"><h2>Cuotas de todas tus tarjetas · {currency}</h2></div>
       {group('Cuotas del período', rows.filter(m => m.kind === 'installment' && m.period === period))}
       {group('Cuotas futuras', rows.filter(m => m.kind === 'installment' && m.period > period))}
@@ -198,10 +313,13 @@ export function Loans(workspace: Workspace) {
       const planned = payoff && !payoff.excluded && !status.closed;
       return <article className="panel" key={loan.id}>
         <div className="panel-heading">
-          <h2><SensitiveValue value={loan.label} /> · {loan.type === 'uva' ? 'UVA' : loan.type === 'fixed' ? 'Tradicional' : 'Variable'}</h2>
+          <div className={ui.issuerTitle}>
+            <BrandMark entity={loan} size={40} />
+            <h2><SensitiveValue value={loan.label} /> · {loan.type === 'uva' ? 'UVA' : loan.type === 'fixed' ? 'Tradicional' : 'Variable'}</h2>
+          </div>
           <span className={styles.badge}>{status.closed ? 'Cancelado' : loan.archived ? 'Archivado' : 'Activo'}</span>
         </div>
-        {loan.bank && <small><SensitiveValue value={loan.bank} /></small>}
+        {(loan.bank || loan.institutionId) && <small><SensitiveValue value={loan.bank || institutionOf(loan)?.name} /></small>}
         <div className={styles.line}>{status.paid} de {loan.total} cuotas pagadas<strong>{status.pending} pendientes</strong></div>
         <Progress percent={ratio(String(status.paid), String(loan.total))} />
         {next && <div className={styles.note}>

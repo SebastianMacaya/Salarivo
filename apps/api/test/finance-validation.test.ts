@@ -23,6 +23,78 @@ function submit(changes: object, previous = emptyFinance()) {
 const summary = (data: FinanceData) => financeSummary(data, period, { asOf: now });
 const ledger = () => submit({ accounts: [account, foreign], balances: [opening], movements: [hold] });
 
+test("wallet appearance, preferred accounts and issuer metadata survive a book revision independently of balances", () => {
+  const settings = { id: randomUUID(), mode: "calendar", businessDays: 1, holidays: [], workdays: [],
+    paydays: [], carry: true, accountView: "compact", hideLast4: true, expenseAccountId: account.id, incomeAccountId: foreign.id };
+  const appearance = { primary: "#17375f", secondary: "#AABBCC", style: "gradient", icon: "wallet", logo: "bank-test" };
+  const changes = {
+    settings: [settings],
+    accounts: [{ ...account, appearance, institutionId: "bank-test", alias: "Mi cuenta", product: "Ahorro",
+      hidden: true, favorite: true, order: 0, last4: "0007" }],
+    loans: [{ id: randomUUID(), label: "Plan", institutionId: "bank-test", type: "fixed",
+      principal: "340.12", currency: "ARS", total: 4, paid: 0 }],
+  };
+  const base = ledger();
+  const data = submit(changes, base);
+  assert.deepEqual(data.accounts[0]?.appearance, appearance);
+  assert.equal(data.settings[0]?.hideLast4, true);
+  assert.equal(data.loans[0]?.institutionId, "bank-test");
+  assert.deepEqual(summary(data).ARS, summary(base).ARS);
+  for (const patch of [
+    { expenseAccountId: randomUUID() }, { incomeAccountId: randomUUID() }, { accountView: "external" }, { hideLast4: 1 },
+  ]) assert.throws(() => submit({ settings: [{ ...settings, ...patch }] }, data), FinanceError);
+  assert.throws(() => submit({ accounts: [{ ...changes.accounts[0], currency: "USD" }] }, data), FinanceError);
+});
+
+test("card statements and budgets can only reference an owned primary credit card", () => {
+  const legacy = { id: randomUUID(), label: "Crédito", additional: ["Otro titular"] };
+  const primary = { ...legacy, kind: "credit", institutionId: "bank-test", tier: "Gold", network: "visa",
+    currencies: ["ARS", "USD"], limit: "450.10", available: "0.00", limitCurrency: "ARS", accountId: account.id,
+    sharedLimit: true, close: "2031-08-15", due: "2031-09-03", hidden: true, status: "paused" };
+  const extra = { id: randomUUID(), label: "Otra", kind: "credit", additionalOf: primary.id, sharedLimit: true };
+  const debit = { id: randomUUID(), label: "Débito", accountId: account.id, kind: "debit", currencies: ["ARS"] };
+  const prepaid = { ...debit, id: randomUUID(), virtual: true, kind: "prepaid", network: "other", customNetwork: "Local" };
+  const statement = { id: randomUUID(), label: "Resumen", kind: "statement", amount: "74.90", currency: "ARS",
+    cardId: legacy.id, period, certainty: "confirmed" };
+  const base = submit({ cards: [legacy], movements: [statement] }, ledger());
+  const data = submit({ cards: [extra, primary, debit, prepaid] }, base);
+  assert.deepEqual(summary(data).ARS, summary(base).ARS);
+  assert.equal(data.cards.find(c => c.id === primary.id)?.available, "0.00");
+  assert.equal(data.cards.find(c => c.id === extra.id)?.available, undefined);
+  for (const cardId of [extra.id, debit.id, prepaid.id, randomUUID()]) {
+    assert.throws(() => submit({ movements: [{ ...statement, cardId }] }, data), FinanceError);
+    assert.throws(() => submit({ budgets: [{ id: randomUUID(), cardId, period, label: "Mes", amount: "7", currency: "ARS" }] }, data), FinanceError);
+  }
+  for (const invalid of [
+    { ...extra, additionalOf: extra.id }, { ...extra, additionalOf: debit.id }, { ...extra, additionalOf: randomUUID() },
+    { ...extra, id: randomUUID(), additionalOf: extra.id }, { ...extra, available: "19", limitCurrency: "ARS" },
+    { ...debit, accountId: undefined }, { ...debit, accountId: randomUUID() }, { ...debit, currencies: ["USD"] },
+    { ...prepaid, limitCurrency: "ARS", limit: "300" }, { ...prepaid, close: "2031-11-06" },
+    { ...primary, limitCurrency: undefined }, { ...primary, currencies: ["USD"] }, { ...primary, accountId: randomUUID() },
+    { ...primary, limit: 20 }, { ...primary, available: "1.004" }, { ...primary, currencies: ["ARS", "ARS"] },
+    { ...primary, status: "deleted" }, { ...primary, due: "2031-08-14" }, { ...primary, close: "2031-02-29" },
+    { ...debit, id: legacy.id },
+  ]) assert.throws(() => submit({ cards: [invalid] }, data), FinanceError);
+});
+
+test("wallet inputs reject credentials, full bank numbers and executable or remote appearance values", () => {
+  const card = { id: randomUUID(), label: "Tarjeta" };
+  const pan = "００００．".repeat(4);
+  for (const patch of [
+    { label: pan }, { holder: "0".repeat(12) }, { additional: [pan] }, { bank: pan }, { tier: pan },
+    { customNetwork: "CVV 000" }, { last4: 1234 }, { last4: "123" }, { last4: "12345" },
+    { pin: "0000" }, { cvv: "000" }, { password: "qa" }, { number: pan }, { userId: randomUUID() },
+    { institutionId: "javascript:alert(1)" }, { network: "a-" + "0000-".repeat(4) }, { order: -1 },
+    { appearance: { logo: "https://example.test/logo" } }, { appearance: { background: "url(...)" } },
+    { appearance: { primary: "#fff" } }, { appearance: { icon: "<svg>" } }, { appearance: { style: "../dark" } },
+  ]) assert.throws(() => submit({ cards: [{ ...card, ...patch }] }), FinanceError);
+  for (const patch of [{ alias: pan }, { label: pan }, { notes: "PIN: 0000" }, { notes: "Contraseña: ejemplo" },
+    { product: pan }, { cbu: "0".repeat(22) }]) {
+    assert.throws(() => submit({ accounts: [{ ...account, ...patch }] }), FinanceError);
+  }
+  assert.throws(() => submit({ movements: [{ ...hold, holder: pan }] }, ledger()), FinanceError);
+});
+
 test("new references, reservation amounts and free text are checked inside the owner's book", () => {
   for (const fields of [
     { accountId: randomUUID() }, { accountId: foreign.id }, { reserveAccountId: randomUUID() },

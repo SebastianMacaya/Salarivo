@@ -1,3 +1,4 @@
+import { SourcePicker } from './finance-source-picker';
 import { useMemo, useState } from 'react';
 import { buenosAiresDate, cents, decimal, habitValue, type Currency, type HabitEvent } from '@salarivo/finance';
 import { dateLabel, money, timestampLabel } from './format';
@@ -53,14 +54,11 @@ function AccountField({ workspace: { data, summary }, unit, impact, selected, ch
   const accounts = data.accounts.filter(a => (!a.archived || a.id === selected) && (!required ||
     (unit === a.currency && balances.get(a.id)?.at && (impact !== 'held' || (!a.excluded && a.type !== 'investment')))));
   const cutoff = balances.get(selected)?.at;
-  return <label>{impact === 'held' ? 'Cuenta donde está el dinero' : 'Cuenta de origen'}
-    <select required={required} name="accountId" value={selected} onChange={e => change(e.target.value)}>
-      <option value="">{required ? 'Elegí una cuenta' : 'Sin identificar'}</option>
-      {accounts.map(a => <option key={a.id} value={a.id}>{a.label} · {a.currency}</option>)}
-    </select>
+  return <div><SourcePicker workspace={{data,summary}} accounts={accounts} name="accountId" value={selected} onChange={change}
+      label={impact==='held' ? 'Cuenta donde está el dinero' : 'Cuenta de origen'} required={required} empty={required?'Elegí una cuenta':'Sin identificar'}/>
     {required && !accounts.length && <small>Necesitás una cuenta activa con saldo registrado en {unit}.</small>}
     {cutoff && <small>Último saldo registrado el {timestampLabel(cutoff)}.</small>}
-  </label>;
+  </div>;
 }
 
 // A linked event describes a leg already present in the ledger. A hold uses

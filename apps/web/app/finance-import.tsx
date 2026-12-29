@@ -1,9 +1,13 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Currency, FinanceChanges, FinanceData } from '@salarivo/finance';
+import { isCreditCard, type Currency, type FinanceData } from '@salarivo/finance';
 import { money, periodLabel, timestampLabel } from './format';
 import { usePrivacyMode } from './privacy-mode';
+import { id, type Workspace } from './finance-controls';
+import { BrandMark, NetworkMark, orderedProducts } from './finance-identity';
+import { SourcePicker } from './finance-source-picker';
+import { suggestStatementCard } from './finance-card-match';
 import {
   columns, inferHeader, inferMapping, lineKinds, sheetLines,
   type Column, type LineKind, type Mapping, type PdfPreview,
@@ -15,9 +19,7 @@ import {
 import type { Sheet } from './finance-import-xlsx';
 import styles from './finance-import.module.css';
 
-type Props = {
-  data: FinanceData; period: string; save: (changes: FinanceChanges) => Promise<boolean>; busy: boolean;
-};
+type Props = Workspace;
 type FileReview = Awaited<ReturnType<typeof readFinanceFile>>;
 type Book = Extract<FileReview, { source: 'xlsx' }>;
 type ReviewProps = Props & Origin & { cardId: string; preview: PdfPreview };
@@ -29,10 +31,30 @@ export function FinanceImport(props: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [card, setCard] = useState('');
+  const [pendingId, setPendingId] = useState('');
   const request = useRef<AbortController | null>(null);
-  const cards = props.data.cards.filter((item) => !item.archived);
-  const cardId = cards.find((item) => item.id === card)?.id ?? (cards.length === 1 ? cards[0]!.id : '');
+  const cards = orderedProducts(props.data.cards.filter(item => !item.archived && isCreditCard(item)));
+  const pdf = file?.source === 'pdf' ? file : undefined;
+  const hint = pdf?.identity;
+  const match = hint && suggestStatementCard(props.data.cards, hint);
+  const suggested = match?.suggested;
+  const cardId = cards.find(item => item.id === pendingId)?.id ?? cards.find(item => item.id === card)?.id
+    ?? (!pdf && cards.length === 1 ? cards[0]!.id : '');
+  const choose = (value: string) => { setCard(value); setPendingId(''); };
+  const suffix = (last4?: string) => last4 && !props.data.settings[0]?.hideLast4 ? ' · •••• ' + last4 : '';
+  const label = [hint?.bank, 'Visa'].filter(Boolean).join(' ');
   useEffect(() => () => request.current?.abort(), []);
+
+  function create() {
+    const key = id();
+    setCard(cardId);
+    setPendingId(key);
+    props.open({ type: 'card', draft: {
+      id: key, kind: 'credit', label: hint ? label : undefined, network: hint?.network,
+      institutionId: hint?.institutionId, bank: hint?.bank, last4: hint?.last4,
+      close: pdf?.preview.close, due: pdf?.preview.due,
+    } });
+  }
 
   async function read(input: File) {
     request.current?.abort();
@@ -41,7 +63,13 @@ export function FinanceImport(props: Props) {
     setFile(undefined); setBusy(true); setError('');
     try {
       const result = await readFinanceFile(input, controller.signal);
-      if (!controller.signal.aborted) setFile(result);
+      if (controller.signal.aborted) return;
+      if (result.source === 'pdf') {
+        const suggestion = suggestStatementCard(props.data.cards, result.identity).suggested;
+        // A prior choice must never carry over to an ambiguous or unrelated file.
+        if (suggestion?.id !== (pendingId || card)) choose('');
+      }
+      setFile(result);
     } catch (error) {
       if (controller.signal.aborted) return;
       const code = error instanceof Error ? error.message : '';
@@ -58,20 +86,40 @@ export function FinanceImport(props: Props) {
     <section className="panel">
       <h2>Consumos de tarjeta</h2>
       <p>El archivo se lee en este dispositivo. Sólo se guardan los datos que confirmes y las referencias para evitar duplicados. Si salís de Finanzas se descarta la vista previa.</p>
-      {!cards.length ? <p role="status">Primero agregá una tarjeta en Tarjetas para identificar el resumen.</p>
-        : <div className={styles.fields}>
-          <label>Tarjeta<select value={cardId} onChange={event => setCard(event.target.value)}>
-            <option value="">Elegí una tarjeta</option>
-            {cards.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-          </select></label>
-          <label>Excel o Visa PDF · hasta 10 MB<input type="file" disabled={!cardId || busy}
+      <div className={styles.fields}>
+          {!!cards.length && <SourcePicker workspace={props} value={cardId} cards={cards} onChange={choose}
+            label="Tarjeta de crédito" name="card" empty="Elegí una tarjeta" disabled={busy || props.busy} />}
+          <label>Excel o Visa PDF · hasta 10 MB<input type="file" disabled={busy || props.busy}
             accept=".xlsx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             onChange={event => {
               const input = event.target.files?.[0];
               event.target.value = '';
               if (input) void read(input);
             }} /></label>
-        </div>}
+      </div>
+      {hint && <div className={styles.totals} role="status">
+        <div className={styles.actions}>
+          <BrandMark entity={{ label, institutionId: hint.institutionId }} size={36} />
+          <strong>{label}{suffix(hint.last4)}</strong>
+          <NetworkMark network={hint.network} />
+        </div>
+        {hint.plastics.length > 0 && <span>{hint.plastics.map((p, index) =>
+          (p.role ?? 'Plástico ' + (index + 1)) + suffix(p.last4)).join(' · ')}</span>}
+        {suggested && <span>Posible coincidencia con <b>{suggested.label}{suffix(suggested.last4)}</b>{suggested.archived && ' · Archivada'}.</span>}
+        {!suggested && <span>{hint.ambiguous || match && match.candidates.length > 1
+          ? 'Hay varias posibilidades. Elegí la tarjeta titular para revisar el resumen.'
+          : 'Revisá la entidad y elegí la tarjeta titular o creala.'}</span>}
+        {suggested && suggested.id !== cardId && <button type="button" className="button secondary" disabled={props.busy}
+          onClick={() => suggested.archived ? props.open({ type: 'card', card: suggested }) : choose(suggested.id)}>
+          {suggested.archived ? 'Revisar tarjeta archivada' : 'Usar esta tarjeta'}
+        </button>}
+        {cardId && !match?.candidates.some(item => item.id === cardId) &&
+          <span className={styles.warning}>Los datos de la tarjeta elegida difieren del PDF. Verificá la selección antes de confirmar.</span>}
+      </div>}
+      {!cards.length && <p role="status">Podés leer primero el PDF para completar la tarjeta de crédito.</p>}
+      <button type="button" className="text-button" disabled={busy || props.busy} onClick={create}>
+        {hint ? 'Crear tarjeta desde el resumen' : 'Agregar tarjeta'}
+      </button>
       {busy && <p role="status">Leyendo el archivo…</p>}
       {error && <p role="alert" className="message error">{error}</p>}
       {(file || busy) && <button type="button" className="text-button"

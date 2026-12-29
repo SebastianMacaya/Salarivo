@@ -1,6 +1,7 @@
 import type { Currency } from '@salarivo/finance/model';
 import { cents, decimal } from '@salarivo/finance';
 import { legacyPreview } from './finance-import-legacy.ts';
+import { statementIdentity } from './finance-card-match.ts';
 import type { Sheet, SheetRow } from './finance-import-xlsx.ts';
 
 export const lineKinds = {
@@ -308,7 +309,16 @@ function santanderPreview(pages: TextPiece[][][]): PdfPreview | undefined {
 const datePattern = /^(\d{1,2}[./ -]+(?:\d{1,2}|[a-zA-Z]{3,10})[./ -]+(?:\d{4}|\d{2}))\s+/;
 const amountPattern = /(?:^|\s)(-?\d{1,3}(?:\.\d{3})+,\d\d-?|-?\d+[,.]\d\d-?)$/;
 export function statementLines(pages: TextPiece[][]): PdfPreview {
+  return parseStatement(pages.map(groupByLine));
+}
+
+export function statementReview(pages: TextPiece[][]) {
   const grouped = pages.map(groupByLine);
+  const preview = parseStatement(grouped);
+  return { preview, identity: statementIdentity(grouped, preview.bank) };
+}
+
+function parseStatement(grouped: TextPiece[][][]): PdfPreview {
   const modern = santanderPreview(grouped);
   if (modern) return modern;
   const legacy = legacyPreview(grouped);
@@ -322,7 +332,7 @@ export function statementLines(pages: TextPiece[][]): PdfPreview {
     for (const [i, line] of rows.entries()) {
       const text = line.map((item) => item.text.trim()).join(' ').trim();
       if (/\bvisa\b/i.test(text)) visa = true;
-      if (/\bsantander\b/i.test(text)) result.bank = 'Santander';
+      if (!pageIndex && i < 14 && !/\d/.test(text) && /\bsantander\b/i.test(text)) result.bank = 'Santander';
       if (text.length > 800) continue;
       const dates = text.matchAll(/\b(cierre|vto\.?|vencimiento)\s*:?\s*(\d{1,2}[./ -]*(?:\d{1,2}|[a-z]{3,10})[./ -]*(?:\d{4}|\d{2}))\b/gi);
       for (const date of dates) {

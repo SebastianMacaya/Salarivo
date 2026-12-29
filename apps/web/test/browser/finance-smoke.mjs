@@ -269,6 +269,8 @@ try {
     if (!scenario || scenario === 'overview') await (await import('./finance-overview-browser.mjs')).overviewScenarios(tools);
     if (!scenario || scenario === 'daily') await (await import('./finance-daily-browser.mjs')).dailyScenarios(tools);
     if (!scenario || scenario === 'assets') await (await import('./finance-assets-browser.mjs')).assetScenarios(tools);
+    if (!scenario || scenario === 'wallet-cards') await (await import('./finance-wallet-card-browser.mjs')).walletCards(tools);
+    if (!scenario || scenario === 'wallet') await (await import('./finance-wallet-browser.mjs')).walletChecks(tools);
     if (!scenario || scenario === 'screens') await responsiveChecks();
     if (!scenario || scenario === 'actions') {
       await calendarSelection();

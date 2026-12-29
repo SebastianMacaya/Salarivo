@@ -1,7 +1,8 @@
+import { SourcePicker } from './finance-source-picker';
 import { paymentRows } from './finance-rent';
 import { useState, type ReactNode } from 'react';
 import {
-  buenosAiresDate, cents, financialPeriod, installmentPlan, suggestCategory,
+  buenosAiresDate, cents, financialPeriod, isCreditCard, installmentPlan, suggestCategory,
   type Currency, type FinanceChanges, type Loan, type Movement, type MovementKind,
 } from '@salarivo/finance';
 import { dateLabel, money, periodLabel, settlementTypeLabel, timestampLabel } from './format';
@@ -31,10 +32,12 @@ export function EntryForm({ editor, workspace, form }: { editor: Entry; workspac
   const [receiptId, setReceiptId] = useState(item?.documentId ?? '');
   const receipt = data.receipts.find(r => r.documentId === receiptId);
   const loan = data.loans.find(l => l.id === (editor.loanId ?? item?.loanId));
+  const usualId = initial==='income' ? data.settings[0]?.incomeAccountId : initial==='expense' ? data.settings[0]?.expenseAccountId : undefined;
+  const usual = item ? undefined : data.accounts.find(a=>!a.archived && a.id===usualId);
   const preferred = data.accounts.find(a => a.id === editor.accountId);
   const targetPeriod = preferred || editor.pending ? summary.livePeriod : period;
   const defaultCurrency = data.accounts.some(a => a.currency === 'ARS' && !a.archived) ? 'ARS' : data.accounts.find(a => !a.archived)?.currency;
-  const [currency, setCurrency] = useState<Currency>(item?.currency ?? loan?.currency ?? editor.currency ?? preferred?.currency ?? defaultCurrency ?? 'ARS');
+  const [currency, setCurrency] = useState<Currency>(item?.currency ?? loan?.currency ?? editor.currency ?? preferred?.currency ?? usual?.currency ?? defaultCurrency ?? 'ARS');
   const [fixedMonth, setFixedMonth] = useState(!!item || targetPeriod !== summary.livePeriod);
   const [at, setAt] = useState(() => localTime());
   const [useNow, setUseNow] = useState(true);
@@ -45,7 +48,8 @@ export function EntryForm({ editor, workspace, form }: { editor: Entry; workspac
   const [amount, setAmount] = useState(item?.amount?.replace('.', ',') ?? '');
   const [categoryId, setCategory] = useState(item?.categoryId ?? '');
   const [splits, setSplits] = useState(item?.splits ?? []);
-  const [cardId, setCardId] = useState(item?.cardId ?? editor.cardId ?? data.cards.find(c => !c.archived)?.id ?? '');
+  const cards = data.cards.filter(c => isCreditCard(c) && (c.id===editor.cardId || c.id===item?.cardId || !c.archived && (!c.status || c.status==='active')));
+  const [cardId, setCardId] = useState(item?.cardId ?? editor.cardId ?? cards[0]?.id ?? '');
   const [createRule, setCreateRule] = useState(false);
   const [classified, setClassified] = useState(!!item);
   const incoming = initial === 'income' || initial === 'refund' && !!item && !item.cardId;
@@ -53,7 +57,7 @@ export function EntryForm({ editor, workspace, form }: { editor: Entry; workspac
   const inCard = !simple && ['purchase', 'installment', 'refund', 'adjustment', 'statement', 'control'].includes(kind);
   const card = data.cards.find(c => c.id === cardId);
   const accounts = data.accounts.filter(a => a.currency === currency && (!a.archived || a.id === item?.accountId));
-  const [accountId, setAccount] = useState(() => item ? item.accountId ?? '' : suggestedAccount(data, accounts, editor.accountId));
+  const [accountId, setAccount] = useState(() => item ? item.accountId ?? '' : suggestedAccount(data, accounts, editor.accountId ?? usualId));
   const [paid, setPaid] = useState(!editor.pending && targetPeriod === summary.livePeriod);
   const immediate = !item && simple && paid && certainty === 'confirmed' && accounts.length > 0;
   const activeAccount = summary.accounts.find(a => a.id === accountId);
@@ -84,7 +88,7 @@ export function EntryForm({ editor, workspace, form }: { editor: Entry; workspac
   function chooseCurrency(value: Currency) {
     setCurrency(value);
     setReceiptId('');
-    setAccount(suggestedAccount(data, data.accounts.filter(a => !a.archived && a.currency === value)));
+    setAccount(suggestedAccount(data, data.accounts.filter(a => !a.archived && a.currency === value),usualId));
   }
   function updatePeriod(date: string) {
     if (/^[1-9]\d{3}-\d\d-\d\d$/.test(date) && !fixedMonth) setMonth(financialPeriod(date, data.settings));
@@ -218,12 +222,12 @@ export function EntryForm({ editor, workspace, form }: { editor: Entry; workspac
       {suggestion && <small>Según una regla tuya. Podés cambiarla solo para este movimiento.</small>}
     </>}
     {simple && !hasPayments && !item?.reservationOnly && <>
-      {!!accounts.length && <label>{immediate ? incoming ? '¿En qué cuenta lo recibiste?' : '¿De dónde salió el dinero?' : 'Cuenta prevista (opcional)'}
-        <select name="account" required={immediate} value={accountId} onChange={e => setAccount(e.target.value)}>
-          <option value="">{immediate ? 'Elegí una cuenta' : 'Sin elegir'}</option>
-          {accounts.map(a => <option key={a.id} value={a.id}>{a.label} · {a.currency}</option>)}
-        </select>
-      </label>}
+      {(!!accounts.length || !item && (data.accounts.some(a=>!a.archived) || !incoming && !!cards.length)) && <SourcePicker workspace={workspace} accounts={accounts}
+        label={immediate ? incoming ? '¿En qué cuenta lo recibiste?' : '¿De dónde salió el dinero?' : 'Cuenta prevista (opcional)'}
+        name="account" required={immediate} value={accountId} onChange={setAccount} empty={immediate ? 'Elegí una cuenta' : 'Sin elegir'}
+        otherCurrency={item || loan ? [] : data.accounts.filter(a=>!a.archived && a.currency!==currency)}
+        onSwitch={a=>{chooseCurrency(a.currency);setAccount(a.id);setAmount('');}}
+        spending={!incoming} onCredit={!item && !incoming ? id=>{setCardId(id);setKind('purchase');} : undefined}/>}
       {!item && <div className={ui.status} role="group" aria-label={incoming ? 'Estado del ingreso' : 'Estado del gasto'}>
         <button type="button" disabled={!accounts.length} aria-pressed={immediate}
           onClick={() => { setPaid(true); setCertainty('confirmed'); updatePeriod(at.slice(0,10)); }}>{incoming ? 'Ya lo cobré' : 'Ya lo pagué'}</button>
@@ -248,14 +252,15 @@ export function EntryForm({ editor, workspace, form }: { editor: Entry; workspac
       </div>}
       {!item && incomeType === 'salary' && pendingIncome && <p className="message warning">Ya registraste ingresos sin recibo en este período. Si el cobro es el mismo, cerrá este formulario y vinculá el recibo desde el ingreso existente.</p>}
     </>}
+    {inCard && !item && initial==='expense' && <div className={styles.line}><strong>Crédito · pagás con el resumen</strong>
+      <button type="button" className="text-button" onClick={()=>setKind('expense')}>Usar saldo de cuenta</button></div>}
     {inCard && !item && initial !== 'expense' && <label>Operación<select name="kind" value={kind} onChange={e => setKind(e.target.value as MovementKind)}>
       {(['purchase', 'installment', 'refund', 'adjustment', 'statement', 'control'] as const).map(k => <option key={k} value={k}>{kinds[k]}</option>)}
     </select></label>}
     {inCard && <div className="field-row">
-      <label>Tarjeta<select required name="card" value={cardId} disabled={hasPayments || !!item?.planId || !!paymentId} onChange={e => setCardId(e.target.value)}><option value="">Elegí una tarjeta</option>
-        {data.cards.filter(c => !c.archived || c.id === cardId).map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
-      </select></label>
-      <label>Titular o adicional<input name="holder" maxLength={160} defaultValue={item?.holder} list="card-holders" />
+      <SourcePicker workspace={workspace} label="Tarjeta" name="card" required value={cardId} empty="Elegí una tarjeta" cards={cards}
+        disabled={hasPayments || !!item?.planId || !!paymentId} onChange={setCardId}/>
+      <label>Titular o adicional<input name="holder" maxLength={160} defaultValue={item?.holder ?? editor.holder} list="card-holders" />
         <datalist id="card-holders">{[card?.holder, ...(card?.additional ?? [])].filter(Boolean).map((h, i) => <option key={i} value={h} />)}</datalist>
       </label>
     </div>}
@@ -299,10 +304,10 @@ export function EntryForm({ editor, workspace, form }: { editor: Entry; workspac
         {!item && initial === 'expense' && <>
           <label>Tipo de compra<select name="kind" value={kind} onChange={e => setKind(e.target.value as MovementKind)}>
             <option value="expense">Gasto desde una cuenta</option>
-            <option value="purchase" disabled={!data.cards.some(c => !c.archived)}>Compra con tarjeta</option>
-            <option value="installment" disabled={!data.cards.some(c => !c.archived)}>Compra en cuotas con tarjeta</option>
+            <option value="purchase" disabled={!cards.length}>Compra con tarjeta</option>
+            <option value="installment" disabled={!cards.length}>Compra en cuotas con tarjeta</option>
           </select></label>
-          {!data.cards.some(c => !c.archived) && <small>Para cargar compras con crédito, agregá una tarjeta en Compromisos.</small>}
+          {!cards.length && <small>Para cargar compras con crédito, agregá una tarjeta en Compromisos.</small>}
           {!!reservations.length && <label>Vincular con una reserva existente<select name="reservation" value={reserveId} onChange={e => setReserveId(e.target.value)}>
             <option value="">Gasto nuevo</option>
             {reservations.map(r => <option key={r.id} value={r.id}>{r.label} · {periodLabel(r.period)} · {money(r.reservedRemaining, r.currency)}</option>)}

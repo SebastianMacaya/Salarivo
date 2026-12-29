@@ -43,7 +43,7 @@ function Calendar({data, period, save}: Props) {
   function submit(e: Submit) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
-    void save({ settings: [{ id: current?.id ?? id(), mode, businessDays: days, ...exceptions,
+    void save({ settings: [{ ...current, id: current?.id ?? id(), mode, businessDays: days, ...exceptions,
       carry: form.has('carry'), basePeriod: written(form, 'basePeriod') }] });
   }
   return <form onSubmit={submit}>

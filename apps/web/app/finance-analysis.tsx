@@ -1,3 +1,4 @@
+import { BrandMark } from './finance-identity';
 import { useMemo, useState } from 'react';
 import {
   addMonths, cashStatistics, cents, consumptionAmount, consumptionChange, decimal, financeSummary, ratio, type Currency,
@@ -105,7 +106,7 @@ export function Analysis({data, summary, period, navigate, filters}:Workspace & 
         <h2>Dónde está tu dinero hoy</h2>
         <small>Incluye inversiones aunque no puedas retirarlas.</small>
         {active.map(a => <button key={a.id} className={styles.bar} onClick={() => navigate('movements',{accountId:a.id,allPeriods:true})}>
-          <span className={styles.line}><SensitiveValue value={data.accounts.find(row => row.id === a.id)?.label} />{a.amount === null ? 'Sin datos' : amount(a.amount)}</span>
+          <span className={styles.line}><span className={styles.actions}>{!hidden && <BrandMark entity={data.accounts.find(row=>row.id===a.id)!} size={30}/>}<SensitiveValue value={data.accounts.find(row => row.id === a.id)?.label} /></span>{a.amount === null ? 'Sin datos' : amount(a.amount)}</span>
           {a.amount && totals.assets && <Progress percent={ratio(a.amount,totals.assets)} />}</button>)}
         {!active.length && <Empty>No hay cuentas en esta moneda.</Empty>}
         <button className="text-button" onClick={() => navigate('accounts')}>Ver saldos y ajustes →</button>

@@ -1,5 +1,5 @@
 import {
-  buenosAiresDate, cents, habitInstant, initialRecordLimit, isCardLine,
+  buenosAiresDate, cents, habitInstant, initialRecordLimit, isCardLine, isCreditCard,
   type FinanceChanges, type FinanceData, type FinanceRecords, type HabitEvent, type Movement,
 } from "@salarivo/finance";
 import { convertMoney } from "@salarivo/economic-data";
@@ -47,6 +47,24 @@ const detail = optional(label);
 const notes = optional(text(500));
 const meta = { id: uuid, createdAt: optional(at), updatedAt: optional(at) };
 const ref = optional(uuid);
+// Check only submitted text. A legacy note must not block unrelated operations on the book.
+const walletText = (test: Validator): Validator => v => {
+  if (typeof v !== "string" || !test(v)) return false;
+  const normalized = v.normalize("NFKC");
+  check(!/\p{Nd}{12}/u.test(normalized.replace(/[\s\p{P}\p{S}\p{Cf}]/gu, ""))
+    && !/\b(?:cvv2?|cvc2?|pin|clave|contraseña|password|c[oó]digo de seguridad)\s*(?:[:=]\s*\S|-?\s*\p{Nd}{3})/iu.test(normalized),
+    "Usá un alias sin números bancarios completos, claves ni códigos de seguridad.");
+  return true;
+};
+const walletLabel = walletText(label);
+const walletDetail = optional(walletLabel);
+const catalogKey = optional(walletText(match(/^[a-z][a-z0-9-]{0,63}$/)));
+const color = optional(match(/^#[a-fA-F0-9]{6}$/));
+const walletItem = {
+  ...meta, label: walletLabel, bank: walletDetail, institutionId: catalogKey, last4: optional(match(/^\d{4}$/)),
+  favorite: flag, hidden: flag, order: optional(integer(0, 2147483647)), archived: flag,
+  appearance: optional(fields({ primary: color, secondary: color, style: catalogKey, icon: catalogKey, logo: catalogKey })),
+};
 const sourceId = match(/^[a-f0-9]{64}$/);
 const sourceRow = match(/^[a-zA-Z0-9_-]{1,32}$/);
 const habitAmount = match(/^-?(0|[1-9]\d{0,15})(\.\d{1,8})?$/);
@@ -117,7 +135,7 @@ const schemas: Record<Collection, Validator> = {
     })),
   }),
   accounts: fields({
-    ...meta, label, currency, bank: detail, archived: flag, notes, excluded: flag,
+    ...walletItem, currency, alias: walletDetail, product: walletDetail, notes: optional(walletText(text(500))), excluded: flag,
     type: optional(oneOf("bank", "wallet", "cash", "investment", "other")),
     investment: optional(fields({
       capital: optional(money), maturity: optional(date), withdrawable: optional(money),
@@ -128,12 +146,18 @@ const schemas: Record<Collection, Validator> = {
     ...meta, accountId: uuid, at, amount: signed, difference: optional(signed), movementId: ref, paymentId: ref,
     treatment: optional(oneOf("correction", "review", "expense", "income", "linked")),
   }),
-  cards: fields({ ...meta, label, bank: detail, holder: detail, additional: optional(list(label, 20)), archived: flag }),
+  cards: fields({
+    ...walletItem, holder: walletDetail, additional: optional(list(walletLabel, 20)), additionalOf: ref,
+    kind: optional(oneOf("credit", "debit", "prepaid")), virtual: flag, status: optional(oneOf("active", "paused", "expired")),
+    network: catalogKey, customNetwork: walletDetail, tier: walletDetail, accountId: ref,
+    currencies: optional(list(currency, 2)), close: optional(date), due: optional(date),
+    limit: optional(money), available: optional(money), limitCurrency: optional(currency), sharedLimit: flag,
+  }),
   categories: fields({ ...meta, label, parentId: ref, archived: flag }),
   rules: fields({ ...meta, pattern: label, categoryId: uuid, archived: flag }),
   budgets: fields({ ...meta, label, period, currency, amount: positive, cardId: ref, categoryId: ref, archived: flag, excluded: flag }),
   loans: fields({
-    ...meta, label, currency, bank: detail, principal: positive, type: oneOf("fixed","variable","uva"),
+    ...meta, label: walletLabel, currency, bank: walletDetail, institutionId: catalogKey, principal: positive, type: oneOf("fixed","variable","uva"),
     total: integer(1, 600), paid: integer(0, 600), lastPaid: optional(positive), debt: optional(money),
     referenceDate: optional(date), notes, archived: flag, interest: optional(money),
     payoffStatus: optional(oneOf("planned","requested","quoted","discarded")),
@@ -150,6 +174,7 @@ const schemas: Record<Collection, Validator> = {
   settings: fields({
     ...meta, mode: oneOf("calendar", "payday"), businessDays: integer(1, 15), holidays: list(date, 366),
     workdays: list(date, 366), paydays: list(date, 240), carry: bool, basePeriod: optional(period),
+    accountView: optional(oneOf("cards", "compact")), hideLast4: flag, expenseAccountId: ref, incomeAccountId: ref,
   }),
   scenarios: fields({
     ...meta, type: oneOf("salary", "rent"), label, currency, basePeriod: period, baseAmount: nullable(positive),
@@ -164,7 +189,7 @@ const schemas: Record<Collection, Validator> = {
     close: optional(date), excluded: flag, cancelled: flag, unbilled: flag, categoryId: ref, cardId: ref, loanId: ref,
     installment: optional(integer(1,600)), total: optional(integer(1,600)), planId: ref, budgetId: ref, outsideBudget: flag,
     splits: optional(list(fields({ categoryId: uuid, amount: positive }), 30)), merchant: detail, notes,
-    holder: detail, method: detail, group: detail, documentId: ref, paymentId: ref,
+    holder: walletDetail, method: detail, group: detail, documentId: ref, paymentId: ref,
     source: optional(oneOf("manual","xlsx","pdf","receipt","projection","initial")), sourceId: optional(sourceId),
     sourceRow: optional(sourceRow), evidence: optional(list(fields({ source: oneOf("xlsx", "pdf"), sourceId, sourceRow }), 8)),
     reconciled: flag, observed: optional(money), billed: optional(money), originalAmount: optional(positive),
@@ -300,7 +325,7 @@ function validateHabits(data: FinanceData, now: string, newImpacts: Set<string>)
 function validateGraph(data: FinanceData, priorMovements: Map<string, Movement>, newPayments: Set<string>) {
   const index = <T extends { id: string }>(list: T[]) => new Map(list.map(row => [row.id, row]));
   const accounts = index(data.accounts), movements = index(data.movements), categories = index(data.categories);
-  const cards = index(data.cards), loans = index(data.loans), budgets = index(data.budgets);
+  const loans = index(data.loans), budgets = index(data.budgets);
   const payments = index(data.payments);
   const keys = new Set<string>();
   const plans = new Map<string, Movement>();
@@ -341,11 +366,32 @@ function validateGraph(data: FinanceData, priorMovements: Map<string, Movement>,
   for (const settings of data.settings) {
     check(new Set(settings.paydays.map(d => d.slice(0, 7))).size === settings.paydays.length
       && !settings.workdays.some(d => settings.holidays.includes(d)), "Revisá las excepciones del calendario.");
+    check((!settings.expenseAccountId || accounts.has(settings.expenseAccountId))
+      && (!settings.incomeAccountId || accounts.has(settings.incomeAccountId)), invalid);
   }
-  const safeAlias = (alias?: string) => check(!alias || !/\d(?:[\s-]*\d){12}/.test(alias.normalize("NFKC")),
-    "Usá un alias sin el número completo de la tarjeta.");
+  const statementCards = new Set(data.cards.filter(isCreditCard).map(card => card.id));
   for (const card of data.cards) {
-    for (const alias of [card.label, card.bank, card.holder, ...(card.additional ?? [])]) safeAlias(alias);
+    const account = card.accountId ? accounts.get(card.accountId) : undefined;
+    check(!card.accountId || account, invalid);
+    check(!card.currencies || (card.currencies.length && new Set(card.currencies).size === card.currencies.length),
+      "Elegí cada moneda una sola vez.");
+    if (card.additionalOf) {
+      check((card.kind ?? "credit") === "credit" && statementCards.has(card.additionalOf)
+        && !card.accountId && !card.additional?.length, "Vinculá la adicional a una tarjeta de crédito titular.");
+    } else if (!isCreditCard(card)) {
+      check(account && account.type !== "investment" && (!card.currencies || card.currencies.includes(account.currency)),
+        "Vinculá la tarjeta de débito o prepaga a una cuenta de la moneda correspondiente.");
+      check(!card.sharedLimit && !card.additional?.length, "Revisá el tipo de tarjeta.");
+    }
+    if (!isCreditCard(card)) {
+      check(!card.close && !card.due && !card.limitCurrency && card.limit === undefined && card.available === undefined,
+        "Los datos del resumen y del crédito corresponden a la tarjeta titular.");
+      continue;
+    }
+    check(!card.close || !card.due || card.close <= card.due, "Revisá las fechas de cierre y vencimiento.");
+    check((card.limit === undefined && card.available === undefined) || card.limitCurrency, "Indicá la moneda del crédito.");
+    check(!card.limitCurrency || !card.currencies || card.currencies.includes(card.limitCurrency),
+      "La moneda del crédito debe estar entre las monedas de la tarjeta.");
   }
   for (const c of data.categories) if (c.parentId) {
     const parent = categories.get(c.parentId);
@@ -353,7 +399,7 @@ function validateGraph(data: FinanceData, priorMovements: Map<string, Movement>,
   }
   for (const rule of data.rules) check(categories.has(rule.categoryId), invalid);
   for (const b of data.budgets) {
-    check((!b.cardId || cards.has(b.cardId)) && (!b.categoryId || categories.has(b.categoryId)), invalid);
+    check((!b.cardId || statementCards.has(b.cardId)) && (!b.categoryId || categories.has(b.categoryId)), invalid);
     if (!b.archived) unique(keys, ["budget",b.currency,b.period,b.cardId,b.categoryId].join(":"),
       "Ya existe un presupuesto para ese período y alcance.");
   }
@@ -388,11 +434,10 @@ function validateGraph(data: FinanceData, priorMovements: Map<string, Movement>,
     }
   }
   for (const m of data.movements) {
-    safeAlias(m.holder);
     check((m.amount === null) === (m.certainty === "unknown"), "Usá importe desconocido cuando falte el valor.");
     check(!m.amount || cents(m.amount) > 0n || ["control","statement"].includes(m.kind), "El importe debe ser mayor que cero.");
     check(!m.categoryId || categories.has(m.categoryId), invalid);
-    check(!m.cardId || cards.has(m.cardId), invalid);
+    check(!m.cardId || statementCards.has(m.cardId), "Vinculá el movimiento a una tarjeta de crédito titular.");
     check(!m.loanId || loans.get(m.loanId)?.currency === m.currency, invalid);
     check(!m.documentId || m.kind === "income", invalid);
     check(!m.accountId || accounts.get(m.accountId)?.currency === m.currency, invalid);

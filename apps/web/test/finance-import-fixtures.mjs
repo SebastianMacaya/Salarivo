@@ -65,9 +65,9 @@ export function spreadsheet() {
   ]);
 }
 
-export function visaDocument() {
+export function visaDocument(issuer = 'VISA', holder = 'Tarjeta titular') {
   const lines = [
-    'VISA', 'Cierre 23/01/2024 Vencimiento 06/02/2024', 'Tarjeta titular',
+    issuer, 'Cierre 23/01/2024 Vencimiento 06/02/2024', holder,
     '01/01/2024 009931 * Tienda Sintetica ARS 937,08', '02/01/2024 Reintegro QA ARS 87,08-',
     'Total consumos 850,00 0,00', 'Saldo actual 850,00 0,00',
   ];

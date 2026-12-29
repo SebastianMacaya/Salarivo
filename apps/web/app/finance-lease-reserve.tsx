@@ -1,3 +1,4 @@
+import { SourcePicker } from './finance-source-picker';
 import { useState } from 'react';
 import { cents, decimal, financeSummary, type Lease, type Movement } from '@salarivo/finance';
 import { roundDivide } from '@salarivo/economic-data';
@@ -79,9 +80,7 @@ export function LeaseReserve({month,workspace,lease,history,done}:LeaseProps & {
       </select></label>
       {scope==='fixed'&&<label>Importe fijo<input inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)}/></label>}
       <label>Margen adicional (%)<input inputMode="decimal" placeholder="0" value={margin} onChange={e=>setMargin(e.target.value)}/></label>
-      <label>Cuenta para reservar<select name="account" value={accountId} onChange={e=>choose(e.target.value)}>
-        <option value="">Sin cuenta específica</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}
-      </select></label>
+      <SourcePicker workspace={workspace} accounts={accounts} label="Cuenta para reservar" name="account" value={accountId} onChange={choose} empty="Sin cuenta específica"/>
       <Check name="payday" checked={onPayday} onChange={enable}>Sugerirme separar el dinero del alquiler cuando cobre</Check>
       <div className={styles.note}>
         <p>Ya reservado en el período · {value(month.reserved)}</p>

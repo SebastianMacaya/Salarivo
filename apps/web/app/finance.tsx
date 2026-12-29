@@ -180,7 +180,7 @@ function Board({ data, api, onBusyChange, onUploadReceipt, setData, refresh }: P
 
   return <div className={`page finance-page ${styles.page}`} aria-busy={busy}>
     <header className={`page-header ${styles.header} ${timed ? ui.timed : ui.live}`}>
-      <div><p className="eyebrow">Finanzas personales</p><h1 tabIndex={-1} ref={title}>{panels[panel]}</h1></div>
+      <div><p className="eyebrow">Finanzas personales</p><h1 tabIndex={-1} ref={title}>{panel==='accounts'?'Cuentas y tarjetas':panels[panel]}</h1></div>
       {timed && <div className={styles.period}>
         <button type="button" className="icon-button" aria-label="Período anterior" onClick={() => changePeriod(addMonths(period, -1))}>‹</button>
         <label><span className="sr-only">Período financiero</span><span aria-hidden="true" className={styles.shortPeriod}>{periodLabel(period).slice(0,3)} {period.slice(0,4)}</span>
@@ -224,7 +224,7 @@ function Board({ data, api, onBusyChange, onUploadReceipt, setData, refresh }: P
       {panel === 'habitImport' && !hidden && <HabitImport {...workspace} filters={filters} />}
       {panel === 'plan' && <Planning {...workspace} key={period} filters={filters} />}
       {panel === 'categories' && <Categories {...workspace} />}
-      {importStarted && <div hidden={panel !== 'import'}><Suspense fallback={<p role="status">Cargando importador…</p>}><FinanceImport {...controls} /></Suspense></div>}
+      {importStarted && <div hidden={panel !== 'import'}><Suspense fallback={<p role="status">Cargando importador…</p>}><FinanceImport {...workspace} busy={busy || stale} /></Suspense></div>}
       {panel === 'settings' && !hidden && <FinanceSettings {...controls} api={api} />}
     </fieldset>
     {editor && !hidden && <FinanceDialog key={editor.type} {...workspace} editor={editor} problem={problem} close={() => {

@@ -1,3 +1,4 @@
+import { WalletOverview } from './finance-wallet';
 import { useState } from 'react';
 import { buenosAiresDate, cents, decimal, nextPayday, type Currency } from '@salarivo/finance';
 import { dateLabel, periodLabel, timestampLabel } from './format';
@@ -61,7 +62,7 @@ function Breakdown({ currency, summary, data, navigate }: Workspace & { currency
   const amount = (value: string | null) => <MoneyValue currency={currency} value={value} />;
   return <div className={ui.breakdown}>
     <h3>Tu dinero disponible en cuentas</h3>
-    {summary.accounts.filter(a => !a.archived && a.included && a.currency === currency).map(a =>
+    {summary.accounts.filter(a => !a.archived && !data.accounts.find(b=>b.id===a.id)?.hidden && a.included && a.currency === currency).map(a =>
       <button key={a.id} className={styles.listButton} onClick={() => navigate('accounts', {accountId: a.id})}>
         <span><SensitiveValue value={data.accounts.find(r => r.id === a.id)?.label} />
           <small>{a.at ? 'Saldo al ' + timestampLabel(a.at) : 'Falta cargar el saldo'}</small></span>
@@ -202,9 +203,11 @@ export function Home(workspace: Workspace) {
       <Availability {...workspace} currency={currency} change={change} />
       {!hidden && <QuickActions {...workspace} />}
       {!hidden && !data.accounts.some(a => !a.archived && a.currency === currency) && <button className="button primary" onClick={() => open({type:'account'})}>Agregar cuenta</button>}
+      <WalletOverview workspace={workspace} home/>
     </div>
     <div className={ui.side}><HousingHighlight workspace={workspace} currency={currency}/><Upcoming {...workspace} currency={currency}/><Attention {...workspace} /></div>
     <div className={ui.secondary}>
+
     {!hidden && <HabitHighlights {...workspace} currency={currency} />}
     <section className="panel">
       <div className={styles.line}><h2>Tu período</h2><small>{periodLabel(period)}</small></div>

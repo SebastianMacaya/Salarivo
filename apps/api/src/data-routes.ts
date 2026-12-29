@@ -365,9 +365,12 @@ const exportSections = [
       FROM sessions WHERE user_id = $1 ORDER BY created_at, id`],
   ["finances", `SELECT collection, revision, current_version AS "currentVersion",
       created_at AS "createdAt", updated_at AS "updatedAt",
-      payload - ARRAY['accountId','reserveAccountId','cardId','fromId','toId','loanId','movementId','groupId',
+      (payload - ARRAY['accountId','reserveAccountId','cardId','fromId','toId','loanId','movementId','groupId',
+        'expenseAccountId','incomeAccountId','additionalOf','institutionId',
         'planId','categoryId','budgetId','parentId','paymentId','sourceId','evidence','splits',
-        'habitId','categoryIds','transferId','sourceKey','housing','updates','reserve','income','alternatives'] AS details,
+        'habitId','categoryIds','transferId','sourceKey','housing','updates','reserve','income','alternatives'])
+        || CASE WHEN payload ? 'institutionId' THEN jsonb_build_object('institution', payload->'institutionId')
+          ELSE '{}'::jsonb END AS details,
       (payload->'housing') - ARRAY['leaseId','statementKey'] AS housing,
       (payload->'reserve') - 'accountId' AS reserve, (payload->'income') - 'scenarioId' AS income,
       (SELECT jsonb_agg(item - 'id') FROM jsonb_array_elements(payload->'alternatives') item) AS alternatives,

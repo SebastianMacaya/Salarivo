@@ -3,7 +3,7 @@ import test from "node:test";
 import { convertMoney } from "@salarivo/economic-data";
 import {
   addMonths, buenosAiresDate, cents, convertUsd, decimal, emptyFinance, financeSummary, financialPeriod,
-  indexedAmount, installmentPlan, loanStatus, payday, salaryEstimate, scenarioAmount, statementFor,
+  indexedAmount, installmentPlan, isCreditCard, loanStatus, payday, salaryEstimate, scenarioAmount, statementFor,
   cashStatistics, consumptionAmount, nextPayday, suggestCategory, type FinanceData, type Loan, type Movement, type Settings,
 } from "../src/index.ts";
 
@@ -32,6 +32,28 @@ function ledger(...movements: Movement[]): FinanceData {
     movements,
   };
 }
+
+test("wallet presentation, credit limits and linked cards cannot add money or hide a statement", () => {
+  const primary = { id: "credit", label: "Crédito" };
+  const data = ledger(movement("statement", { kind: "statement", cardId: primary.id, amount: "48.52" }),
+    movement("line", { kind: "purchase", cardId: primary.id, amount: "48.52", holder: "Adicional" }));
+  data.cards.push(primary);
+  assert.ok(isCreditCard(primary));
+  const before = financeSummary(data, month, options);
+  assert.equal(before.ARS.pending, "48.52");
+  data.accounts[0] = { ...data.accounts[0]!, favorite: true, hidden: true, order: 2 };
+  data.cards = [
+    { ...primary, kind: "credit", hidden: true, sharedLimit: true, status: "expired",
+      limit: "1000", available: "100.50", limitCurrency: "ARS" },
+    { id: "extra", label: "Adicional", kind: "credit", additionalOf: primary.id, sharedLimit: true },
+    { id: "debit", label: "Débito", kind: "debit", accountId: "wallet" },
+    { id: "prepaid", label: "Prepaga", kind: "prepaid", virtual: true, accountId: "wallet" },
+  ];
+  assert.deepEqual(data.cards.filter(isCreditCard).map(c => c.id), [primary.id]);
+  const after = financeSummary(data, month, options);
+  assert.deepEqual(after.ARS, before.ARS);
+  assert.deepEqual(after.USD, before.USD);
+});
 
 test("cent values, rate precision and rounding are exact on either side of zero", () => {
   assert.equal(decimal(cents("0.1") + cents("0.2")), "0.30");
@@ -572,7 +594,9 @@ test("a bill absorbs line reservations and credits without duplicating debt or r
 
 test("investment liquidity is opt-in, valuation changes are unrealized, and only a fee is a cash outflow", () => {
   const data = ledger();
-  data.accounts.push({ id: "fund", label: "Fund", currency: "ARS", type: "investment",
+  data.accounts[0] = { ...data.accounts[0]!, type: "wallet", institutionId: "wallet-test" };
+  data.cards.push({ id: "prepaid", label: "Prepaga", kind: "prepaid", accountId: "wallet", institutionId: "wallet-test" });
+  data.accounts.push({ id: "fund", label: "Fund", currency: "ARS", type: "investment", institutionId: "wallet-test",
     investment: { capital: "60", liquidity: "locked", maturity: "2032-06-20" } });
   data.balances.push({ id: "fund-cut", accountId: "fund", amount: "65", at: cutoff });
   const view = () => financeSummary(data, month, options);
@@ -584,11 +608,15 @@ test("investment liquidity is opt-in, valuation changes are unrealized, and only
   assert.equal(view().ARS.liquid, "321.50");
   fund.excluded = false;
   assert.equal(view().ARS.liquid, "346.50");
+  assert.equal(view().ARS.assets, "386.50");
+  assert.equal(view().ARS.invested, "65.00");
+  assert.equal(view().accounts[2]?.available, "25.00");
   data.transfers.push({ id: "to", fromId: "wallet", toId: "fund", amount: "20", received: "20",
     at: posted, fee: "1.31" });
   const contributed = view();
   assert.equal(contributed.ARS.assets, "385.19");
   assert.equal(contributed.ARS.invested, "85.00");
+  assert.equal(contributed.ARS.liquid, "325.19");
   assert.equal(contributed.ARS.paid, "1.31");
   assert.equal(contributed.ARS.consumption, "0.00");
   assert.equal(contributed.accounts[2]?.capital, "80.00");

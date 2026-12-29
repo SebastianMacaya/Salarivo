@@ -1,3 +1,4 @@
+import { SourcePicker } from './finance-source-picker';
 import { FinanceAttachments } from './finance-attachments';
 import { paymentRows } from './finance-rent';
 import { RentalRow } from './finance-rental';
@@ -152,6 +153,7 @@ export function ReserveForm({ editor, workspace, form }: { editor: ReserveEditor
   const paid = cents(selected?.paid ?? '0');
   const remaining = selected && hasReserve(selected) ? selected.reservedRemaining : selected?.remaining;
   const accountId = editor.accountId ?? selected?.reserveAccountId ?? selected?.accountId;
+  const [chosen,setChosen] = useState<{target:string;unit:string;value:string}>();
   const choicesForAccount = data.accounts.filter(a => a.currency === unit && (!a.archived || a.id === selected?.reserveAccountId));
   const kind = selected?.kind;
   if (release && source && selected) return form(() => ({
@@ -206,10 +208,9 @@ export function ReserveForm({ editor, workspace, form }: { editor: ReserveEditor
           <CurrencyField value={unit} onChange={setCurrency} locked={!!selected} />
         </div>
       </>}
-      <label>Cuenta prevista (opcional)<select key={unit} name="account" defaultValue={accountId}>
-        <option value="">Sin elegir</option>
-        {choicesForAccount.map(a => <option key={a.id} value={a.id}>{a.label} · {a.currency}</option>)}
-      </select></label>
+      <SourcePicker workspace={workspace} accounts={choicesForAccount} label="Cuenta prevista (opcional)" name="account"
+        value={chosen && chosen.target===targetId && chosen.unit===unit ? chosen.value : choicesForAccount.find(a=>a.id===accountId)?.id ?? ''}
+        onChange={value=>setChosen({target:targetId,unit,value})} empty="Sin elegir"/>
       <small>{standalone ? 'El dinero sigue en tu cuenta, separado para este pago.' : 'La reserva cubre este compromiso sin descontarlo dos veces.'}</small>
       {standalone && <details className={styles.extra}><summary>Más detalles</summary>
         <div className={styles.stack}>

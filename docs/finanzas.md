@@ -12,6 +12,16 @@ Iniciá sesión y elegí **Finanzas** en el menú principal. En el celular entr�
 
 Si empezás a mano, tocá **Agregar cuenta**. Elegí un nombre y una moneda. Podés guardar el saldo inicial y la fecha y hora en que lo consultaste. Creá una cuenta por cada saldo que quieras seguir, incluso si tenés pesos y dólares en el mismo banco. El saldo inicial queda fuera de los ingresos. Podés omitir los pasos iniciales y volver a estas acciones cuando quieras.
 
+### Cuentas y tarjetas
+
+En **Cuentas → Agregar cuenta**, buscá la entidad por nombre o sigla. Con **Otra entidad** podés escribir tu propio nombre. Elegí el tipo, la moneda y el saldo. Podés personalizar los colores e ícono, comprobar el resultado en la vista previa y restaurar la apariencia de la entidad. Las preferencias de gasto e ingreso están en los detalles de cada cuenta.
+
+- En **Todas** vas a encontrar también las cuentas ocultas del resumen. Elegí **Compacta** si tenés muchas. Tocá la estrella para priorizar una cuenta. Arrastrá o usá las flechas para ordenar dentro del mismo grupo de favoritas.
+- **Por entidad** reúne saldos, inversiones, tarjetas y préstamos. Los créditos se muestran por tarjeta y quedan fuera del saldo. Una billetera remunerada se carga una sola vez. Si separás una parte para invertir, registrá esa transferencia entre cuentas.
+- En **Resumen → Tu dinero** elegí el indicador y la agrupación. El disponible por cuenta descuenta lo que separaste ahí. Para el disponible general se tienen en cuenta además los compromisos y presupuestos del libro. Las barras representan las partes positivas visibles. Una cuenta oculta sigue contando para los totales. El patrimonio conocido descuenta solo deuda informada de préstamos y resúmenes confirmados pendientes. Revisá las fechas y los importes faltantes antes de usarlo.
+- **Ocultar últimos 4 dígitos** conserva el nombre de los productos. El ojo oculta también importes y datos sensibles. **Archivar** conserva el historial y retira la cuenta de los saldos activos. **Incluir en mi dinero disponible** afecta también el punto de partida de proyecciones que usan ese saldo. Podés excluir un compromiso de la proyección desde sus detalles.
+- En **Tarjetas** elegí emisor, red y tipo. El formato puede ser físico o virtual. Las adicionales comparten el resumen de la titular. Las de débito y prepagas usan la cuenta asociada. Los cuatro últimos dígitos son opcionales. Nunca ingreses el número completo, PIN, claves o código de seguridad.
+
 ## 2. Registrar un gasto
 
 1. Tocá **+ Gasto** y escribí el importe. Podés usar coma para los centavos. La descripción es opcional.
@@ -49,7 +59,7 @@ Al retirar, indicá cuánto corresponde a devolución de capital si lo conocés.
 ## 5. Importar un resumen de tarjeta
 
 1. Creá la tarjeta en **Compromisos → Tarjetas → Agregar tarjeta** si hace falta. Elegí el período al que querés asignar las filas antes de revisarlas. Cambiarlo reinicia las correcciones sin guardar.
-2. Entrá en **Importar**, elegí la tarjeta y seleccioná un archivo. El navegador lee el PDF o XLSX en tu dispositivo. El original queda fuera de Salarivo.
+2. Entrá en **Importar** y seleccioná un archivo. En un PDF Visa compatible también podés confirmar una tarjeta sugerida, elegir otra titular o crearla desde la vista previa. Revisá emisor, red, terminación y fechas detectadas. Cuando hay varias posibilidades, elegí la tarjeta manualmente. El navegador lee el PDF o XLSX en tu dispositivo. El original queda fuera de Salarivo.
 3. Para Excel, elegí la hoja y la fila de encabezados. Asigná la descripción y una columna de importe con su moneda, o columnas separadas para pesos y dólares. Tocá **Revisar filas**.
 4. Revisá cierre, vencimiento y **Uso de datos nuevos**. La opción inicial es **Historial sin proyectar deuda**. Para compromisos actuales elegí **Incluir en la proyección**. En las compras en cuotas revisá si corresponde proyectar las siguientes.
 5. Usá **Para revisar** y **Revisar y corregir**. Verificá importes, moneda, tipo, fechas, titular y categoría. Después de corregir, revisá la acción elegida. Si la operación ya existe, usá **Vincular a** para conservar su clasificación. Para un pago ya registrado, elegí **Conciliar pago** cuando coincidan tarjeta, moneda e importe. **Guardar referencia** deja el control pendiente sin debitar dinero.

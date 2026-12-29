@@ -8,6 +8,8 @@
 .root h2 { font-size: 1.12rem; margin: 0 0 var(--space-3); }
 .root p { color: var(--muted); margin: var(--space-3) 0; font-size: .9rem; line-height: 1.5; }
 .root p[role="alert"] { color: var(--danger); }
+.root > section:first-child > button { min-height: 44px; }
+.root > section:first-child > button:first-of-type { margin-inline-end: var(--space-4); }
 .fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: end; margin-block: var(--space-3); }
 .root :is(input, select, label, button) { min-width: 0; max-width: 100%; }
 .root :is(input, select) { font-size: 16px; width: 100%; min-height: 44px; }

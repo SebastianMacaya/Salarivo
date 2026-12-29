@@ -1,3 +1,4 @@
+import { SourcePicker } from './finance-source-picker';
 import { useState } from 'react';
 import { cents, decimal, financeSummary, type Account, type FinanceChanges, type FinanceData, type Movement, type Payment } from '@salarivo/finance';
 import { dateLabel, money, periodLabel } from './format';
@@ -93,7 +94,8 @@ export function PaymentForm({ editor, workspace, form, initialAmount, initialAcc
   const allowPesos = currency === 'USD' && single && first.kind === 'statement';
   const accounts = data.accounts.filter(a => !a.archived && (a.currency === currency || allowPesos));
   const [selected, setSelected] = useState(() => {
-    const preferred = initialAccount || payment?.accountId || first.reserveAccountId || first.accountId;
+    const preferred = initialAccount || payment?.accountId || first.reserveAccountId || first.accountId ||
+      (income ? data.settings[0]?.incomeAccountId : data.settings[0]?.expenseAccountId);
     if (preferred && accounts.some(a => a.id === preferred)) return preferred;
     return suggestedAccount(data, accounts.filter(a => a.currency === currency)) || suggestedAccount(data, accounts);
   });
@@ -236,10 +238,8 @@ export function PaymentForm({ editor, workspace, form, initialAmount, initialAcc
         {!!details.difference && it.certainty === 'confirmed' && <small>Al confirmar, el total se actualiza a {money(decimal(details.total!), currency)}.</small>}
       </div>;
     })}
-    <label>Cuenta<select name="account" required value={selected} onChange={e => { setSelected(e.target.value); setReflected(false); setDebit(''); }}>
-      <option value="">Elegí una cuenta</option>
-      {accounts.map(a => <option value={a.id} key={a.id}>{a.label} · {a.currency}</option>)}
-    </select></label>
+    <SourcePicker workspace={workspace} accounts={accounts} name="account" label="Cuenta" required empty="Elegí una cuenta"
+      value={selected} onChange={id=>{setSelected(id);setReflected(false);setDebit('');}} spending={!income}/>
     {cross && <label>Débito real en ARS<input name="debit" inputMode="decimal" required maxLength={26} value={debit} onChange={e => setDebit(e.target.value)} /></label>}
     <details className={styles.extra}>
       <summary>{date === workspace.summary.today ? 'Hoy' : dateLabel(date)} · Cambiar fecha y medio de {income ? 'cobro' : 'pago'}</summary>

@@ -1,4 +1,4 @@
-import { statementLines, type TextPiece } from './finance-import-lines.ts';
+import { statementReview, type TextPiece } from './finance-import-lines.ts';
 import { importLimits, readWorkbook } from './finance-import-xlsx.ts';
 
 function requirePdf(ok: boolean) {
@@ -116,9 +116,9 @@ export async function readFinancePages(buffer: ArrayBuffer, signal: AbortSignal)
 }
 
 async function readStatement(buffer: ArrayBuffer, signal: AbortSignal) {
-  const preview = statementLines(await readFinancePages(buffer, signal));
-  if (preview.lines.length > importLimits.rows) throw new Error('PDF_TOO_LARGE');
-  return preview;
+  const review = statementReview(await readFinancePages(buffer, signal));
+  if (review.preview.lines.length > importLimits.rows) throw new Error('PDF_TOO_LARGE');
+  return review;
 }
 
 export async function readFinanceFile(file: File, signal: AbortSignal) {
@@ -131,7 +131,7 @@ export async function readFinanceFile(file: File, signal: AbortSignal) {
     (value) => value.toString(16).padStart(2, '0')).join('');
   signal.throwIfAborted();
   if (pdf) {
-    return { source: 'pdf' as const, sourceId, preview: await readStatement(bytes, signal) };
+    return { source: 'pdf' as const, sourceId, ...await readStatement(bytes, signal) };
   }
   const magic = new Uint8Array(bytes);
   if (/\.xlsx$/i.test(file.name) && magic[0] === 80 && magic[1] === 75) {

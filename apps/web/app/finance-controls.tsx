@@ -12,12 +12,12 @@ export type Item = Summary['items'][number];
 export type Panel = 'leases' | 'summary' | 'movements' | 'accounts' | 'commitments' | 'cards' | 'loans' | 'analysis' | 'plan' | 'habits' | 'habitImport' | 'categories' | 'import' | 'settings';
 export type Editor = HabitEditor
   | { type: 'mark'; items: Movement[] }
-  | { type: 'entry'; item?: Movement; kind: MovementKind; cardId?: string; loanId?: string; currency?: Currency; accountId?: string; pending?: boolean }
+  | { type: 'entry'; item?: Movement; kind: MovementKind; holder?: string; cardId?: string; loanId?: string; currency?: Currency; accountId?: string; pending?: boolean }
   | { type: 'reserve'; item?: Movement; accountId?: string }
   | { type: 'payment'; items: Item[]; payment?: Payment; rent?: boolean; corrections?: Payment[] }
   | { type: 'balance'; account?: Account; review?: Balance }
   | { type: 'account'; account?: Account; investment?: boolean }
-  | { type: 'card'; card?: Card }
+  | { type: 'card'; card?: Card; draft?: Partial<Card> }
   | { type: 'loan'; loan?: Loan; addInstallment?: boolean }
   | { type: 'budget'; budget?: Budget }
   | { type: 'category'; category?: Category }

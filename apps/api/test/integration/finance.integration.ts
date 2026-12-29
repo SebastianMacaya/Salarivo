@@ -374,6 +374,37 @@ test("personal finances are private, versioned, transactional and scoped to the 
       assert.deepEqual((await other.get(url + "/history/" + cut.id)).json().data, []);
     });
 
+    await t.test("wallet preferences, designs and related accounts are isolated even if two users submit the same IDs", async () => {
+      const before = read(await owner.get());
+      const settings = { id: randomUUID(), mode: "calendar", businessDays: 1, holidays: [], workdays: [], paydays: [],
+        carry: false, accountView: "compact", hideLast4: true, expenseAccountId: accountId, incomeAccountId: accountId };
+      const debit = { id: randomUUID(), label: "Débito sintético", kind: "debit", accountId };
+      const extra = { id: randomUUID(), label: "Adicional sintética", additionalOf: cardId };
+      const changed = { ...before.accounts.find(a => a.id === accountId)!, institutionId: "bank-test", hidden: true,
+        appearance: { primary: "#aabbcc", style: "solid" }, order: 2, favorite: true };
+      const changes = { accounts: [changed], cards: [debit, extra], settings: [settings] };
+      read(await server.inject({ method: "POST", url, headers: { ...other.headers, "x-finance-owner": owner.id },
+        payload: { revision, requestId: randomUUID(), changes } }), 409);
+      await save(changes);
+      for (const foreign of [{ cards: [debit] }, { cards: [extra] }, { settings: [settings] }]) {
+        read(await other.post(1, foreign), 400);
+      }
+      for (const id of [debit.id, extra.id, accountId, settings.id]) {
+        assert.deepEqual(read(await other.get(url + "/history/" + id)), []);
+      }
+      const second = read(await other.post(1, { accounts: [{ id: accountId, label: "Otra", currency: "ARS" }],
+        cards: [{ ...debit, label: "Débito del segundo usuario" }], settings: [{ ...settings, accountView: "cards", hideLast4: false }] }));
+      assert.equal(second.accounts[0]?.appearance, undefined);
+      assert.equal(second.settings[0]?.hideLast4, false);
+      const current = read(await owner.get());
+      assert.deepEqual(current.accounts.find(a => a.id === accountId)?.appearance, changed.appearance);
+      assert.equal(current.cards.find(c => c.id === debit.id)?.label, debit.label);
+      assert.equal(current.cards.find(c => c.id === extra.id)?.additionalOf, cardId);
+      assert.equal(current.settings[0]?.hideLast4, true);
+      assert.equal(current.settings[0]?.expenseAccountId, accountId);
+      assert.equal(current.settings[0]?.accountView, "compact");
+      assert.equal(summary(current).assets, summary(before).assets);
+    });
     await t.test("privacy export excludes identifiers, source fingerprints and the other owner's data", async () => {
       const exportStart = await server.inject({ method: "POST", url: "/api/v1/privacy/exports", headers: owner.headers, payload: {} });
       assert.equal(exportStart.statusCode, 201, exportStart.body);
@@ -386,8 +417,9 @@ test("personal finances are private, versioned, transactional and scoped to the 
       assert.equal(response.statusCode, 200);
       const contents = JSON.stringify(response.json().finances);
       assert.ok(contents.includes("Jardín") && contents.includes("123.45"));
+      assert.ok(contents.includes("bank-test") && contents.includes("#aabbcc") && contents.includes("compact"));
       assert.doesNotMatch(contents, /"(?:id|\w+Id|\w+_id)"\s*:/);
-      for (const hidden of [owner.id, documentId, categoryId, accountId, sourceId, "Solo del segundo usuario"]) {
+      for (const hidden of [owner.id, documentId, categoryId, accountId, cardId, sourceId, "Solo del segundo usuario", "Débito del segundo usuario"]) {
         assert.ok(!contents.includes(hidden));
       }
       assert.doesNotMatch(JSON.stringify((await pool.query("SELECT metadata_no_sensitive FROM audit_events")).rows), /123\.45|Jardín/);

@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { SourcePicker } from './finance-source-picker';
+import { BrandMark } from './finance-identity';
 import { convertMoney } from '@salarivo/economic-data';
 import { cents, decimal, type Account } from '@salarivo/finance';
 import { MoneyValue } from './privacy-mode';
@@ -24,12 +26,13 @@ function transferAmounts(f: FormData, from: Account, to: Account) {
     }, 'aggregate')!;
   } else if (cross) received = readAmount(f, 'received');
   if (cents(received) <= 0n) throw new Error('Revisá el importe que recibiste en destino.');
-  return { amount, received, rate, fee, capital };
+  return { amount, received, rate, fee, capital, at:readTime(f) };
 }
 
-export function TransferForm({ workspace: { data, open }, account, form }: {
+export function TransferForm({ workspace, account, form }: {
   workspace: Workspace; account?: Account; form: DialogBody;
 }) {
+  const {data,open,summary}=workspace;
   const accounts = data.accounts.filter(a => !a.archived);
   const [fromId, setFrom] = useState(account?.id ?? accounts[0]?.id);
   const [toId, setTo] = useState(accounts.find(a => a.id !== fromId)?.id);
@@ -42,24 +45,40 @@ export function TransferForm({ workspace: { data, open }, account, form }: {
     <button type="button" className="button primary" onClick={() => open({ type: 'account' })}>Agregar cuenta</button>
   </div>;
   const cross = from.currency !== to.currency;
-  const options = (items: Account[]) => items.map(a => <option key={a.id} value={a.id}>{a.label} · {a.currency}</option>);
+  const before = (a: Account) => summary.accounts.find(p=>p.id===a.id)?.amount;
+  function impact(a:Account,amount:bigint) {
+    const at=summary.accounts.find(p=>p.id===a.id)?.at;
+    return preview && at && Date.parse(preview.at)<=Date.parse(at) ? 0n : amount;
+  }
+  const debit = preview ? impact(from,cents(preview.amount)+cents(preview.fee??'0')) : 0n;
+  const received = preview ? impact(to,cents(preview.received)) : 0n;
+  function projection(a:Account,change:bigint){
+    const balance=before(a);
+    return <div className={styles.line}>
+      <BrandMark entity={a} size={30}/><strong>{a.label}</strong>
+      {balance==null?'Sin saldo registrado':<span>Antes <MoneyValue value={balance} currency={a.currency}/> → Después <MoneyValue value={decimal(cents(balance)+change)} currency={a.currency}/></span>}
+    </div>;
+  }
+  const total = !cross && before(from)!=null && before(to)!=null ? cents(before(from)!)+cents(before(to)!) : undefined;
   return form(f => {
     if (from.id === to.id) throw new Error('Elegí dos cuentas diferentes.');
-    return { transfers: [{ id: id(), fromId: from.id, toId: to.id, at: readTime(f), ...transferAmounts(f, from, to) }] };
+    return { transfers: [{ id: id(), fromId: from.id, toId: to.id, ...transferAmounts(f, from, to) }] };
   }, <>
-    <label>Desde<select required name="from" value={fromId} onChange={e => {
-      if (e.target.value === toId) setTo(fromId);
-      setFrom(e.target.value);
-      setPreview(undefined);
-    }}>{options(accounts)}</select></label>
-    <label>Hacia<select required name="to" value={toId} onChange={e => {
-      setTo(e.target.value);
-      setPreview(undefined);
-    }}>{options(accounts.filter(a => a.id !== fromId))}</select></label>
+    <SourcePicker workspace={workspace} accounts={accounts} name="from" required label="Desde" value={fromId} onChange={id=>{
+      if (id===toId) setTo(fromId);
+      setFrom(id);setPreview(undefined);
+    }}/>
+    <button type="button" className="button compact" onClick={()=>{setFrom(to.id);setTo(from.id);setPreview(undefined);}}>⇅ Intercambiar cuentas</button>
+    <SourcePicker workspace={workspace} accounts={accounts.filter(a=>a.id!==fromId)} name="to" required label="Hacia" value={toId}
+      onChange={id=>{setTo(id);setPreview(undefined);}}/>
     <div className={styles.stack} key={from.id + to.id} onChange={event => {
       const target = event.target as HTMLInputElement;
       if (target.name === 'mode') return setPreview(undefined);
-      try { setPreview(transferAmounts(new FormData(target.form!), from, to)); }
+      try {
+        const fields = new FormData(target.form!);
+        if(target.name==='at') fields.delete('useNow');
+        setPreview(transferAmounts(fields,from,to));
+      }
       catch { setPreview(undefined); }
     }}>
       <Amount label={'Importe enviado en ' + from.currency} />
@@ -84,6 +103,10 @@ export function TransferForm({ workspace: { data, open }, account, form }: {
     {preview && <div className={styles.note} role="status">
       <div className={styles.line}>Sale de {from.label}<MoneyValue value={decimal(cents(preview.amount) + cents(preview.fee ?? '0'))} currency={from.currency} /></div>
       <div className={styles.line}>Entra en {to.label}<MoneyValue value={preview.received} currency={to.currency} /></div>
+      {projection(from,-debit)}{projection(to,received)}
+      {total!==undefined && <div className={styles.line}>Total entre las dos cuentas
+        <span><MoneyValue currency={from.currency} value={decimal(total)}/> → <MoneyValue currency={from.currency} value={decimal(total-debit+received)}/></span></div>}
+      <small>Estimación sobre saldos actuales. Un saldo registrado después de la operación ya refleja ese movimiento.</small>
       {preview.capital && <div className={styles.line}>Resultado antes de comisión<MoneyValue value={decimal(cents(preview.amount) - cents(preview.capital))} currency={from.currency} /></div>}
     </div>}
     <small>Solo se registra en Salarivo. La transferencia entre tus cuentas no cuenta como ingreso ni como gasto.</small>

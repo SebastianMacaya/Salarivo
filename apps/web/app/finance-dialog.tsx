@@ -1,5 +1,6 @@
+import { SourcePicker } from './finance-source-picker';
 import { useState, type ReactNode } from 'react';
-import { addMonths, type Currency, type FinanceChanges, type Movement } from '@salarivo/finance';
+import { addMonths, isCreditCard, type Currency, type FinanceChanges, type Movement } from '@salarivo/finance';
 import { ResponsiveDialog } from './responsive-dialog';
 import { periodLabel } from './format';
 import { EntryForm, type DialogBody } from './finance-entry';
@@ -60,7 +61,7 @@ export function FinanceDialog({ editor, problem, close, ...workspace }: Workspac
     </div>
   </form>;
   return <ResponsiveDialog labelId="finance-title" onClose={close} busy={busy}>
-    <div className={`modal ${styles.dialog}${editor.type === 'loan' ? ' wide' : ''}`}>
+    <div className={`modal ${styles.dialog}${['loan', 'account', 'card'].includes(editor.type) ? ' wide' : ''}`}>
       <div className="modal-head"><h2 id="finance-title">{heading(editor)}</h2>
         <button type="button" className="icon-button" aria-label="Cerrar" onClick={close} disabled={busy}>×</button>
       </div>
@@ -84,6 +85,7 @@ function RecordForm({ workspace, editor, form }: {
 }) {
   const { data, period } = workspace;
   const [currency, setCurrency] = useState<Currency>(editor.type === 'budget' ? editor.budget?.currency ?? 'ARS' : 'ARS');
+  const [cardId,selectCard] = useState(editor.type==='budget'?editor.budget?.cardId:'');
   const common = (f: FormData) => ({ label: field(f, 'label'), archived: f.has('archived') });
   const label = (value?: string) => <label>Nombre<input name="label" maxLength={160} required defaultValue={value} /></label>;
   const archive = (item?: { archived?: boolean }) => item && <Check name="archived" checked={item.archived}>Archivar</Check>;
@@ -94,9 +96,8 @@ function RecordForm({ workspace, editor, form }: {
         cardId: written(f, 'card'), categoryId: written(f, 'category'), excluded: !f.has('include') }] }), <>
         {label(b?.label)}<div className="field-row"><Amount label="Límite de gasto" value={b?.amount} /><CurrencyField value={currency} onChange={setCurrency} /></div>
         <label>Período<input name="period" required type="month" defaultValue={b?.period ?? period} /></label>
-        <label>Tarjeta<select name="card" defaultValue={b?.cardId}><option value="">Sin restringir</option>
-          {data.cards.filter(c => !c.archived || c.id === b?.cardId).map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
-        </select></label>
+        <SourcePicker workspace={workspace} label="Tarjeta" name="card" empty="Sin restringir" value={cardId} onChange={selectCard}
+          cards={data.cards.filter(c=>isCreditCard(c) && (!c.archived || c.id===b?.cardId))}/>
         <label>Categoría<select name="category" defaultValue={b?.categoryId}><option value="">Sin restringir</option><CategoryOptions data={data} selected={b?.categoryId} /></select></label>
         <Check name="include" checked={!b?.excluded}>Separar del disponible lo que me falta gastar</Check>
         <p className={styles.hint}>Si activás esta opción, solo se reserva la parte del límite que todavía no usaste. Podés elegir qué gastos incluir desde cada movimiento.</p>
