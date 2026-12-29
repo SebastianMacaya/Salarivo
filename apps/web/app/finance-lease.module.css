@@ -6,7 +6,7 @@
 .nav button:is(:hover,[aria-pressed=true]) {background:var(--green-soft)}
 .nav button[aria-pressed=true] {box-shadow:inset 0 0 0 1px #a5ccba}
 .layout {display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px;align-items:start}
-.column,.list {display:grid;gap:14px;min-width:0}
+.column,.list,.servicesColumn {display:grid;gap:14px;min-width:0}
 .hero {padding:clamp(16px,3vw,26px);background:linear-gradient(122deg,#0d4839,#135e45);border-radius:18px;display:grid;gap:10px;color:white;overflow-wrap:anywhere;box-shadow:0 6px 15px #0e4d3210}
 .hero .tag {display:inline-flex;gap:6px;align-items:center;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#d6eedf}
 .hero .amount {font-size:clamp(26px,3vw,42px);letter-spacing:-.04em;line-height:1.2}
@@ -32,6 +32,27 @@
 .list :is(strong,span),.row>* {min-width:0}
 .notice {padding:12px 15px;background:#fff5df;color:#714712;border-radius:12px;line-height:1.45}
 .actions button {flex:1 1 auto}
+.services {display:grid;gap:12px;grid-template-columns:minmax(0,1fr);container-type:inline-size}
+.serviceActions {display:flex;gap:8px}
+.serviceActions button,.serviceRow {display:flex;align-items:center;cursor:pointer;min-height:48px;gap:8px;line-height:1.3;overflow-wrap:anywhere}
+.serviceActions button {flex:1 1 auto;justify-content:center;padding:9px 6px;color:var(--green-dark);font-size:14px;font-weight:650;background:#f8fbf9;border:1px solid var(--line);border-radius:12px}
+.serviceActions button:hover,.serviceRow:hover {background:var(--green-soft);border-color:#a5ccba}
+.serviceIcon {display:grid;place-items:center;flex:0 0 auto;width:32px;height:32px;border-radius:10px;background:var(--green-soft);color:var(--green-dark)}
+.serviceIcon[data-kind="Luz"] {background:#fff1cf;color:#865509}
+.serviceIcon[data-kind="Gas"] {background:#e6f1fc;color:#245b91}
+.serviceRow {border:0;border-top:1px solid var(--line);width:100%;padding:12px 0 3px;text-align:left;background:transparent}
+.serviceRow span:nth-child(2) {flex:1;min-width:0}
+.serviceRow span:nth-child(3) {text-align:right;max-width:52%}
+.serviceRow small {display:block;margin-top:3px;line-height:1.35}
+.serviceRow>svg {color:var(--green);flex:none}
+@media (max-width:960px) {
+  .servicesColumn {display:contents}
+  .services {order:-1}
+}
+@container (max-width:410px) {
+  .serviceActions button {flex-direction:column;gap:5px;font-size:13px}
+  .serviceRow {gap:6px;font-size:13px}
+}
 .table {max-width:100%;overflow:auto}
 .table table {border-collapse:collapse;font-size:14px;width:100%}
 .table th,.table td {text-align:right;padding:9px;white-space:nowrap;border-bottom:1px solid var(--line)}

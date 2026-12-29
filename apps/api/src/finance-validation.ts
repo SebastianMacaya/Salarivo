@@ -89,7 +89,7 @@ const leaseSchema = fields({
     days:integer(0,365)}),9)),
 });
 const housing = optional(fields({
-  leaseId:uuid,part:oneOf("rent","fee","service","other"),joint:bool,include:flag,frequency,statementKey:optional(sourceId),
+  leaseId:uuid,part:oneOf("rent","fee","service","other"),joint:bool,settledExternally:flag,include:flag,frequency,statementKey:optional(sourceId),
   provider:detail,billedFrom:optional(date),billedTo:optional(date),units:optional(match(/^\d{1,12}(?:\.\d{1,6})?$/)),
   unit:detail,fixed:optional(money),variable:optional(money),taxes:optional(money),adjustment:detail,referencePeriod:optional(period),
 }));
@@ -326,6 +326,12 @@ function validateGraph(data: FinanceData, priorMovements: Map<string, Movement>,
     if (!h) continue;
     check(leases.get(h.leaseId)?.currency===m.currency && m.kind==="expense" && !m.cardId && !m.loanId,invalid);
     check(!h.billedFrom || !h.billedTo || h.billedFrom<=h.billedTo,"Revisá el período facturado.");
+    if (h.settledExternally) {
+      check(h.part === "service" && !h.joint && !m.cancelled && m.certainty === "confirmed" && positive(m.amount),
+        "Solo podés marcar como pagado al proveedor un servicio independiente con importe confirmado.");
+      check(!m.reservationOnly && (!m.reserved || m.released),
+        "Liberá la reserva antes de marcar el servicio como pagado al proveedor.");
+    }
     if (!m.cancelled && h.part==="rent") unique(keys,"lease:"+h.leaseId+":"+m.period,"Ese mes ya tiene un alquiler vinculado.");
   }
   for (const account of data.accounts) {
@@ -470,6 +476,7 @@ function validateGraph(data: FinanceData, priorMovements: Map<string, Movement>,
       }
     }
     if (p.reversed) continue;
+    check(!m.housing?.settledExternally, "El servicio ya figura pagado al proveedor. Revisá el concepto antes de registrar un pago.");
     check(!m.cancelled && (["income","expense","loan","statement","payoff"].includes(m.kind)
       || (m.kind === "refund" && !m.cardId)) && m.amount, "Confirmá el importe del compromiso antes de registrar un pago.");
     if (newPayments.has(p.id)) {

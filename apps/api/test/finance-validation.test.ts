@@ -54,6 +54,34 @@ test("partial payments keep the estimate until the final amount is explicitly co
   assert.equal(summary(released).ARS.consumption, "35.00");
 });
 
+test("only confirmed independent housing services without active payments or reservations can be settled externally", () => {
+  const lease = { id: randomUUID(), label: "Vivienda QA", currency: "ARS", currentAmount: "100.00",
+    basePeriod: period, estimated: false, status: "active", index: "manual" };
+  const housing = { leaseId: lease.id, part: "service", joint: false, settledExternally: true };
+  const bill = { id: randomUUID(), kind: "expense", label: "Servicio QA", amount: "42.80",
+    period, currency: "ARS", certainty: "confirmed", housing };
+  const base = submit({ leases: [lease] });
+  for (const patch of [
+    { kind: "income" }, { certainty: "estimated" }, { amount: null, certainty: "unknown" }, { amount: "0" },
+    { reserved: "2.20" }, { reserved: "2.20", released: true, reservationOnly: true }, { cancelled: true },
+    ...[{ part: "rent" }, { part: "fee" }, { part: "other" }, { joint: true }, { settledExternally: "true" },
+      { leaseId: randomUUID() }].map(fields => ({ housing: { ...housing, ...fields } })),
+  ]) assert.throws(() => submit({ movements: [{ ...bill, ...patch }] }, base), FinanceError);
+  const direct = submit({ movements: [bill] }, base);
+  assert.equal(summary(direct).items[0]?.status, "paid");
+  assert.equal(direct.payments.length, 0);
+  const payment = { id: randomUUID(), movementId: bill.id, accountId: account.id, amount: "2.20", at: now };
+  assert.throws(() => submit({ accounts: [account], payments: [payment] }, direct), FinanceError);
+  const open = { ...bill, housing: { ...housing, settledExternally: false } };
+  const partial = submit({ accounts: [account], movements: [open], payments: [payment] }, direct);
+  assert.equal(summary(partial).items[0]?.status, "partial");
+  assert.throws(() => submit({ movements: [bill] }, partial), FinanceError);
+  const restored = submit({ movements: [{ ...bill, reserved: "2.20", released: true }],
+    payments: [{ ...partial.payments[0], reversed: true }] }, partial);
+  assert.equal(summary(restored).items[0]?.paid, "42.80");
+  assert.equal(summary(restored).ARS.paid, "0.00");
+});
+
 test("rent payments are reversed and corrected as one group without altering an ordinary payment", () => {
   const rent = { id: randomUUID(), kind: "expense", label: "Alquiler QA", group: "Alquiler",
     amount: "100.00", currency: "ARS", certainty: "confirmed", period };

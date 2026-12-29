@@ -2,13 +2,13 @@ import { useState } from 'react';
 import { addMonths, cents, decimal } from '@salarivo/finance';
 import { dateLabel, money, periodLabel, timestampLabel } from './format';
 import { MoneyValue, PercentageValue, usePrivacyMode } from './privacy-mode';
-import { Empty, type Filters, type Item, type Workspace } from './finance-controls';
+import { Empty, statusLabels, type Filters, type Item, type Workspace } from './finance-controls';
 import { changeIn, housingBook, housingMetrics, housingParts, incomeLabels, mainLease, sumMoney, type HousingMonth } from './finance-housing';
 import { FinanceAttachments } from './finance-attachments';
 import { LeaseContract } from './finance-lease-contract';
 import { LeaseImport } from './finance-lease-import';
 import { LeaseScenarios } from './finance-lease-scenarios';
-import { CreateLease, LeaseIncome, LeaseLine, type LeaseProps } from './finance-lease-forms';
+import { CreateLease, LeaseIncome, LeaseLine, type LeaseProps, type ServicePreset } from './finance-lease-forms';
 import { LeaseReserve } from './finance-lease-reserve';
 import { UpcomingUpdate, housingNotices, housingStatus } from './finance-lease-notices';
 import { RentalPayment } from './finance-rental';
@@ -18,7 +18,7 @@ import ui from './finance-lease.module.css';
 const tabs = {home:'Mi vivienda',history:'Historial',updates:'Aumentos',contract:'Contrato',simulator:'Simular aumento',
   comparison:'Evolución',projection:'Proyección',moving:'Simular mudanza'};
 type View = keyof typeof tabs | 'reserve'|'line'|'income';
-type Props = LeaseProps & {history:HousingMonth[];previous?:HousingMonth; go:(v:View,item?:Item)=>void};
+type Props = LeaseProps & {history:HousingMonth[];previous?:HousingMonth; go:(v:View,item?:Item|ServicePreset)=>void};
 const percent = (v:string|null)=>v===null?'Sin datos':<PercentageValue value={v}/>;
 
 export function Leases(workspace:Workspace & {filters:Filters}) {
@@ -27,10 +27,10 @@ export function Leases(workspace:Workspace & {filters:Filters}) {
   const [selected,choose]=useState(filters.leaseId??mainLease(data)?.id??data.leases[0]?.id??'');
   const [creating,create]=useState(!data.leases.length);
   const [view,select]=useState<View>(filters.reserveLease?'reserve':'home');
-  const [line,edit]=useState<Item>();
+  const [line,edit]=useState<Item|ServicePreset>();
   if(hidden) return <Empty>Mostrá los importes para consultar tus alquileres y documentos.</Empty>;
   const lease = data.leases.find(l=>l.id===selected)??mainLease(data)??data.leases[0];
-  const go=(v:View,item?:Item)=>{select(v);edit(item);window.scrollTo({top:0});};
+  const go:Props['go']=(v,item)=>{select(v);edit(item);window.scrollTo({top:0});};
   const pick=(id:string)=>{choose(id);create(false);go('home');workspace.navigate('leases',{leaseId:id});};
   if(!lease || creating) return <>
     {lease&&<button className="text-button" onClick={()=>pick(lease.id)}>← Volver a mi vivienda</button>}
@@ -38,6 +38,8 @@ export function Leases(workspace:Workspace & {filters:Filters}) {
   </>;
   const {current:month,history,previous}=housingBook(workspace,lease);
   const props={workspace,lease,month,history,previous,go};
+  const item=typeof line==='object'?line:undefined;
+  const preset=typeof line==='string'?line:undefined;
   return <>
     <div className={ui.header}>
       <label>Vivienda<select value={lease.id} onChange={e=>pick(e.target.value)}>
@@ -52,13 +54,67 @@ export function Leases(workspace:Workspace & {filters:Filters}) {
       {view==='home'?<Overview {...props}/>:view==='history'?<History {...props}/>:
         view==='contract'?<LeaseContract workspace={workspace} lease={lease}/>:
         view==='reserve'?<LeaseReserve {...props} done={()=>go('home')}/>:
-        view==='line'?<section className="panel"><h2>{line?'Actualizar importe':'Agregar concepto'}</h2>
-          <LeaseLine {...props} item={line} done={()=>go('home')}/></section>:
+        view==='line'?<section className={'panel '+ui.column}>
+          <div className={ui.header}>
+            <h2>{preset ? (preset==='Otro servicio'?'Agregar servicio':'Agregar '+preset) :
+              item?.housing?.part==='service'?'Editar · '+item.label:item?'Actualizar importe':'Agregar concepto'}</h2>
+            <button className="text-button" onClick={()=>go('home')}>Cancelar</button>
+          </div>
+          <small>{lease.label} · {periodLabel(period)}</small>
+          <LeaseLine {...props} item={item} preset={preset} done={()=>go('home')}/></section>:
         view==='income'?<section className="panel"><h2>Referencia de ingresos</h2>
           <LeaseIncome {...props} done={()=>go('home')}/></section>:
         <LeaseScenarios workspace={workspace} lease={lease} history={history} income={month.income} view={view}/>}
     </div>
   </>;
+}
+
+const serviceIcons = {
+  Luz:'M14 2 4 14h7l-1 8 10-12h-7z',
+  Gas:'M12 22a8 8 0 0 1-8-8c0-3 1.8-5.5 4-7 0 2 1 3 2 3.5C12.5 8 13 5 12 2c5 3 8 7.5 8 12a8 8 0 0 1-8 8Zm0 0c-4 0-4-5 0-9 4 4 4 9 0 9Z',
+  'Otro servicio':'M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 8h6m-6 5h4',
+};
+function ServiceIcon({kind}:{kind:ServicePreset}) {
+  return <span className={ui.serviceIcon} data-kind={kind}>
+    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d={serviceIcons[kind]}/>
+    </svg>
+  </span>;
+}
+
+function MonthlyServices({month,lease,go}:Pick<Props,'month'|'lease'|'go'>) {
+  const services=month.items.filter(m=>m.housing?.part==='service').map(m=>{
+    const kind:ServicePreset=/\b(luz|electricidad|energía eléctrica)\b/i.test(m.label)||m.housing?.unit?.toLowerCase()==='kwh'?'Luz':
+      /\bgas\b/i.test(m.label)?'Gas':'Otro servicio';
+    return {m,kind};
+  });
+  const choices:ServicePreset[]=['Luz','Gas','Otro servicio'];
+  return <section className={'panel '+ui.services} aria-label="Servicios del mes">
+    <div className={ui.header}><h2>Servicios del mes</h2><small>{periodLabel(month.period)}</small></div>
+    <div className={ui.serviceActions}>
+      {choices.filter(k=>k==='Otro servicio'||!services.some(s=>s.kind===k)).map(k=>
+        <button key={k} type="button" aria-label={k==='Otro servicio'?'Agregar otro servicio':'Agregar '+k} onClick={()=>go('line',k)}>
+          <ServiceIcon kind={k}/><span>+ {k}</span>
+        </button>)}
+    </div>
+    {services.map(({m,kind})=>{
+      const h=m.housing!;
+      return <button key={m.id} type="button" className={ui.serviceRow} aria-label={'Editar '+m.label} onClick={()=>go('line',m)}>
+        <ServiceIcon kind={kind}/>
+        <span><strong>{m.label}</strong>
+          {h.provider&&<small>{h.provider}</small>}
+          {h.units&&<small>{h.units.replace('.',',')} {h.unit}</small>}
+        </span>
+        <span><strong>{m.amount?money(m.amount,lease.currency):'Por confirmar'}</strong>
+          <small>{m.certainty!=='confirmed'&&'Estimado · '}{h.settledExternally?'Pagado al proveedor':statusLabels[m.status]}</small>
+          {h.include===false&&<small>Fuera del total</small>}
+        </span>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+          <path d="m15 5 4 4M4 16 17 3q1-1 2 0l2 2q1 1 0 2L8 20l-5 1z"/>
+        </svg>
+      </button>;
+    })}
+  </section>;
 }
 
 function Overview({workspace,lease,month,previous,go}:Props) {
@@ -118,7 +174,8 @@ function Overview({workspace,lease,month,previous,go}:Props) {
         </>:<small>Completá el alquiler y un ingreso mayor que cero para calcular los indicadores.</small>}
       </section>
     </div>
-    <div className={ui.column}>
+    <div className={ui.servicesColumn}>
+      <MonthlyServices month={month} lease={lease} go={go}/>
       <section className={'panel '+ui.list}>
         <div className={ui.toolbar}><h2>Alquiler y servicios</h2>
           <button className="text-button" onClick={()=>go('line')}>+ Agregar concepto</button></div>
@@ -135,6 +192,7 @@ function Overview({workspace,lease,month,previous,go}:Props) {
                 {delta&&<> · {percent(delta)} vs. mes anterior</>}</small>
             </summary>
             <small>{housingParts[h.part]} · {h.joint?'Pago conjunto':'Pago independiente'}{h.include===false?' · Fuera del costo integral':''}</small>
+            {h.settledExternally&&<small>Pagado al proveedor sin descontar dinero de tus cuentas.</small>}
             <small>Vencimiento · {m.due?dateLabel(m.due):'Pendiente'}{h.provider&&' · '+h.provider}</small>
             <small>Fuente · {h.statementKey?'Liquidación':m.source==='initial'?'Carga inicial':m.source==='projection'?'Proyección':'Registro personal'} · {timestampLabel(m.updatedAt)}</small>
             {h.referencePeriod&&<small>Referencia · {periodLabel(h.referencePeriod)}</small>}

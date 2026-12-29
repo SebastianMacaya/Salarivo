@@ -57,7 +57,7 @@ export function EntryForm({ editor, workspace, form }: { editor: Entry; workspac
   const [paid, setPaid] = useState(!editor.pending && targetPeriod === summary.livePeriod);
   const immediate = !item && simple && paid && certainty === 'confirmed' && accounts.length > 0;
   const activeAccount = summary.accounts.find(a => a.id === accountId);
-  const hasPayments = data.payments.some(p => p.movementId === item?.id && !p.reversed);
+  const hasPayments = !!item?.housing?.settledExternally || data.payments.some(p => p.movementId === item?.id && !p.reversed);
   const suggestion = !classified && !incoming ? suggestCategory(data, description) : undefined;
   const selectedCategory = categoryId || suggestion;
   const usedReceipts = new Set(incoming ? data.movements.filter(m => m.documentId && !m.cancelled && m.id !== item?.id).map(m => m.documentId) : []);
@@ -356,6 +356,8 @@ export function EntryForm({ editor, workspace, form }: { editor: Entry; workspac
       </div>
     </details>
     {item && !hasPayments && <Check name="cancelled" checked={item.cancelled}>Anular este movimiento y conservar su historial</Check>}
-    {hasPayments && <p className={styles.hint}>Para anularlo, primero revertí los pagos asociados.</p>}
+    {hasPayments && <p className={styles.hint}>{item?.housing?.settledExternally ?
+      'Para anularlo, primero desmarcá «Ya pagado al proveedor» en Alquileres.' :
+      'Para anularlo, primero revertí los pagos asociados.'}</p>}
   </>);
 }

@@ -63,7 +63,7 @@ export function compareCharges(data: FinanceData, lease: Lease, draft: Statement
       throw new Error('Hay una posible coincidencia. Vinculá el compromiso existente o corregí el concepto.');
     }
     if (prior) {
-      if (paid.has(prior.id)) throw new Error('El compromiso ya tiene pagos. Revisalo antes de cambiar la liquidación.');
+      if (prior.housing?.settledExternally || paid.has(prior.id)) throw new Error('El compromiso ya tiene pagos. Revisalo antes de cambiar la liquidación.');
       if (prior.housing && (prior.housing.part === 'rent') !== (line.part === 'rent')) {
         throw new Error('Vinculá el alquiler únicamente con el concepto de alquiler.');
       }

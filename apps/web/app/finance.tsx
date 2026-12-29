@@ -135,7 +135,8 @@ function Board({ data, api, onBusyChange, onUploadReceipt, setData, refresh }: P
       const paid = changes.payments?.filter(p => !p.reversed);
       setAttach(paid?.length && (paid.length === 1 || paid.every(p => p.rent)) ?
         {paymentIds:paid.map(p=>p.id), label:paid[0].rent ? 'pago de alquiler' : 'pago registrado'} :
-        created && !created.cancelled && changes.movements?.length === 1 && (editor?.type === 'entry' || editor?.type === 'reserve')
+        created && !created.cancelled && changes.movements?.length === 1 &&
+          (editor?.type === 'entry' || editor?.type === 'reserve' || panel === 'leases' && created.housing?.part === 'service')
           ? {movementIds:[created.id], label:created.label} : undefined);
       setSaved(message);
       return true;

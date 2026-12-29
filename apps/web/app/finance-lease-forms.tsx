@@ -143,14 +143,74 @@ export function LeaseIncome({workspace,lease,done}:LeaseProps & {done:()=>void})
   </LeaseForm>;
 }
 
-export function LeaseLine({workspace,lease,month,item,done}:LeaseProps & {item?:Item;done:()=>void}) {
+export type ServicePreset = 'Luz'|'Gas'|'Otro servicio';
+export function LeaseLine({workspace,lease,month,item,preset,done}:LeaseProps & {item?:Item;preset?:ServicePreset;done:()=>void}) {
   const {data,period}=workspace;
   const h = item?.housing;
-  const [part,select] = useState<HousingLine['part']>(h?.part ?? (month.items.some(m=>m.housing?.part==='rent') ? 'service' : 'rent'));
+  const [part,select] = useState<HousingLine['part']>(h?.part ?? (preset||month.items.some(m=>m.housing?.part==='rent') ? 'service' : 'rent'));
   const proposed = item?.amount ?? (part==='rent' ? leaseAmountAt(lease,period) : undefined);
   const raw = data.movements.find(m=>m.id===item?.id);
   const [existing,setExisting]=useState('');
-  const candidates=workspace.summary.items.filter(m=>m.kind==='expense' && !m.housing && !m.cardId && !m.cancelled && m.currency===lease.currency);
+  const [estimated,setEstimated]=useState(!preset && item?.certainty!=='confirmed');
+  const [joint,setJoint]=useState(h?.joint ?? part==='rent');
+  const [settled,setSettled]=useState(!!h?.settledExternally);
+  const [repeat,setRepeat]=useState('');
+  const canSettle=part==='service' && !existing && !raw?.reservationOnly && !(raw?.reserved&&!raw.released)
+    && (!raw || !data.payments.some(p=>p.movementId===raw.id&&!p.reversed));
+  const candidates=workspace.summary.items.filter(m=>m.kind==='expense' && !m.housing && !m.cardId && !m.loanId && !m.cancelled && m.currency===lease.currency);
+  const service=!!preset||h?.part==='service';
+  const name=item?.label ?? (preset==='Otro servicio'?'':preset);
+  const custom=service && name!=='Luz' && name!=='Gas';
+  const [unit,setUnit]=useState(h?.unit??(name==='Luz'?'kWh':name==='Gas'?'m³':''));
+  const description=<label>Descripción<input name="label" maxLength={160} required defaultValue={name??(part==='rent'?lease.label:'')}
+    placeholder={service?'Ej. Internet':undefined}/></label>;
+  const amount=<Amount label={'Importe · '+lease.currency} value={proposed}/>;
+  const consumption=<label>Consumo{service&&unit?' · '+unit:''}
+    <input name="units" inputMode="decimal" maxLength={19} placeholder="Opcional" defaultValue={h?.units?.replace('.',',')}/>
+  </label>;
+  const paid=canSettle&&<div>
+    <Check name="settledExternally" checked={settled} onChange={setSettled} disabled={estimated||joint||!!repeat}>Ya pagado al proveedor</Check>
+    <small>Sin descontar dinero de tus cuentas.{(estimated||joint||repeat)&&' Solo para facturas confirmadas, sin pago conjunto ni repetición.'}</small>
+  </div>;
+  const options=<>
+    {!item && !!candidates.length && <label>Vincular gasto existente<select name="existing" value={existing} disabled={settled} onChange={e=>setExisting(e.target.value)}>
+      <option value="">Nuevo concepto</option>{candidates.map(m=><option key={m.id} value={m.id}>{m.label} · {money(m.amount,lease.currency)}</option>)}
+    </select></label>}
+    {preset?<input type="hidden" name="part" value="service"/>:<label>Tipo de concepto<select name="part" value={part} disabled={settled} onChange={e=>select(e.target.value as typeof part)}>
+      {Object.entries(housingParts).map(([k,v])=><option value={k} key={k}>{v}</option>)}</select></label>}
+    {!existing && <>
+      {!custom&&description}
+      <div className="field-row">
+        {!service&&amount}
+        <label>Vencimiento<input type="date" name="due" defaultValue={item?.due??(part==='rent'?dueInPeriod(period,lease.dueDay):undefined)}/></label>
+      </div>
+      <Check name="estimated" checked={estimated} onChange={setEstimated} disabled={settled}>Es una estimación</Check>
+      <Check name="project" checked={!item?.excluded}>Contar en la proyección general</Check>
+      {!item?.splits?.length && <label>Categoría<select name="category" defaultValue={item?.categoryId}>
+        <option value="">Sin clasificar</option><CategoryOptions data={data} selected={item?.categoryId}/></select></label>}
+    </>}
+    <Check name="joint" checked={joint} onChange={setJoint} disabled={settled}>Lo pago junto con el alquiler</Check>
+    {!service&&paid}
+    {part!=='rent' && <Check name="include" checked={h?.include!==false}>Incluir en el costo de vivienda</Check>}
+  </>;
+  const billing=<>
+    <div className="field-row">
+      <label>Proveedor<input name="provider" maxLength={160} defaultValue={h?.provider}/></label>
+      <label>Unidad<input name="unit" placeholder="kWh, m³" maxLength={160} value={unit} onChange={e=>setUnit(e.target.value)}/></label>
+      {!service&&consumption}
+      <label>Cada cuántos meses<input type="number" min="1" max="120" name="frequency" placeholder="Irregular" defaultValue={h?.frequency}/></label>
+      <label>Ajuste propio<input name="adjustment" maxLength={160} defaultValue={h?.adjustment}/></label>
+      <label>Mes de referencia<input type="month" name="referencePeriod" defaultValue={h?.referencePeriod}/></label>
+      <label>Desde<input type="date" name="from" defaultValue={h?.billedFrom}/></label>
+      <label>Hasta<input type="date" name="to" defaultValue={h?.billedTo}/></label>
+      <Amount name="fixed" label="Cargo fijo" optional value={h?.fixed}/>
+      <Amount name="variable" label="Cargo variable" optional value={h?.variable}/>
+      <Amount name="taxes" label="Impuestos" optional value={h?.taxes}/>
+    </div>
+    {!item && !existing && <label>Repetir este importe cada mes hasta<input type="month" name="last" min={period} max={addMonths(period,119)}
+      disabled={settled} value={repeat} onChange={e=>setRepeat(e.target.value)}/></label>}
+  </>;
+
   return <LeaseForm workspace={workspace} after={done} submit="Guardar concepto" build={f=>{
     const selected = data.movements.find(m=>m.id===existing);
     const original = selected ?? raw;
@@ -158,13 +218,15 @@ export function LeaseLine({workspace,lease,month,item,done}:LeaseProps & {item?:
     const amount=selected?.amount ?? readAmount(f);
     const label=selected?.label ?? field(f,'label');
     const housing:HousingLine = {...h,leaseId:lease.id,part,joint:f.has('joint'),include:part==='rent'||f.has('include'),
+      settledExternally:f.has('settledExternally')||undefined,
       frequency:numeric(f,'frequency')||undefined,provider:written(f,'provider'),adjustment:written(f,'adjustment'),
       referencePeriod:written(f,'referencePeriod'),unit:written(f,'unit'),units:written(f,'units')?.replace(',','.'),
       billedFrom:written(f,'from'),billedTo:written(f,'to'),fixed:optionalAmount(f,'fixed'),
       variable:optionalAmount(f,'variable'),taxes:optionalAmount(f,'taxes')};
     if (!label||cents(amount)<=0n) throw new Error('Revisá el nombre y el importe.');
+    if (housing.units && !/^\d{1,12}(?:\.\d{1,6})?$/.test(housing.units)) throw new Error('Revisá el consumo. Usá un número sin separador de miles y hasta seis decimales.');
     if (item?.splits?.length && amount!==item.amount) throw new Error('Actualizá primero el reparto por categorías en Movimientos.');
-    if (item && cents(amount)<cents(item.paid)) throw new Error('El importe es menor que lo ya pagado.');
+    if (item && !h?.settledExternally && cents(amount)<cents(item.paid)) throw new Error('El importe es menor que lo ya pagado.');
     const last = field(f,'last')||period;
     const movements:Movement[] = [];
     for (let p=period;p<=last;p=addMonths(p,1)) {
@@ -187,37 +249,17 @@ export function LeaseLine({workspace,lease,month,item,done}:LeaseProps & {item?:
     const update = !selected && part==='rent' && period===lease.basePeriod;
     return {movements,...(update ? {leases:[{...lease,currentAmount:amount,estimated:f.has('estimated')}]} : {})};
   }}>
-    {!item && !!candidates.length && <label>Vincular gasto existente<select name="existing" value={existing} onChange={e=>setExisting(e.target.value)}>
-      <option value="">Nuevo concepto</option>{candidates.map(m=><option key={m.id} value={m.id}>{m.label} · {money(m.amount,lease.currency)}</option>)}
-    </select></label>}
-    <label>Tipo de concepto<select name="part" value={part} onChange={e=>select(e.target.value as typeof part)}>
-      {Object.entries(housingParts).map(([k,v])=><option value={k} key={k}>{v}</option>)}</select></label>
-    {!existing && <>
-      <label>Descripción<input name="label" maxLength={160} required defaultValue={item?.label ?? (part==='rent'?lease.label:'')}/></label>
-      <div className="field-row"><Amount label={'Importe · '+lease.currency} value={proposed}/>
-        <label>Vencimiento<input type="date" name="due" defaultValue={item?.due??(part==='rent'?dueInPeriod(period,lease.dueDay):undefined)}/></label></div>
-      <Check name="estimated" checked={item?.certainty!=='confirmed'}>Es una estimación</Check>
-      <Check name="project" checked={!item?.excluded}>Contar en la proyección general</Check>
-      {!item?.splits?.length && <label>Categoría<select name="category" defaultValue={item?.categoryId}>
-        <option value="">Sin clasificar</option><CategoryOptions data={data}/></select></label>}
+    {service ? <>
+      {!existing&&custom&&description}
+      {existing&&<small>Vinculado a {candidates.find(m=>m.id===existing)?.label}</small>}
+      <div className="field-row">{!existing&&amount}{consumption}</div>
+      {paid}
+      <details className={styles.extra}><summary>Más opciones</summary>
+        <div className={styles.stack}>{options}{billing}</div>
+      </details>
+    </> : <>
+      {options}
+      <details className={styles.extra}><summary>Frecuencia, proveedor y facturación</summary>{billing}</details>
     </>}
-    <Check name="joint" checked={h?.joint ?? part==='rent'}>Lo pago junto con el alquiler</Check>
-    {part!=='rent' && <Check name="include" checked={h?.include!==false}>Incluir en el costo de vivienda</Check>}
-    <details className={styles.extra}><summary>Frecuencia, proveedor y facturación</summary>
-      <div className="field-row">
-        <label>Proveedor<input name="provider" maxLength={160} defaultValue={h?.provider}/></label>
-        <label>Cada cuántos meses<input type="number" min="1" max="120" name="frequency" placeholder="Irregular" defaultValue={h?.frequency}/></label>
-        <label>Ajuste propio<input name="adjustment" maxLength={160} defaultValue={h?.adjustment}/></label>
-        <label>Mes de referencia<input type="month" name="referencePeriod" defaultValue={h?.referencePeriod}/></label>
-        <label>Desde<input type="date" name="from" defaultValue={h?.billedFrom}/></label>
-        <label>Hasta<input type="date" name="to" defaultValue={h?.billedTo}/></label>
-        <label>Consumo<input name="units" inputMode="decimal" defaultValue={h?.units}/></label>
-        <label>Unidad<input name="unit" placeholder="kWh, m³" maxLength={160} defaultValue={h?.unit}/></label>
-        <Amount name="fixed" label="Cargo fijo" optional value={h?.fixed}/>
-        <Amount name="variable" label="Cargo variable" optional value={h?.variable}/>
-        <Amount name="taxes" label="Impuestos" optional value={h?.taxes}/>
-      </div>
-      {!item && !existing && <label>Repetir este importe cada mes hasta<input type="month" name="last" min={period} max={addMonths(period,119)}/></label>}
-    </details>
   </LeaseForm>;
 }

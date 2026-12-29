@@ -183,6 +183,14 @@ En **Registrar alquiler** elegí los compromisos del período, verificá los imp
 - **Alquiler y servicios → Agregar concepto** permite vincular un gasto existente o cargar uno nuevo. Elegí si se paga junto, si suma al costo de vivienda y si participa en la proyección. Cada servicio admite su propia frecuencia, vencimiento y datos de consumo. Para completar meses anteriores elegí el mes y usá la repetición de un importe hasta otra fecha. Esto registra importes, sin presumir que ya se pagaron.
 - Abrí cada concepto para ver su fuente, corregirlo, adjuntar su factura o reservarlo por separado. Si desactivás **Lo pago junto con el alquiler** queda disponible un botón de pago independiente.
 
+### Cargar luz, gas y otros servicios
+
+En **Mi vivienda → Servicios del mes** elegí **Luz**, **Gas** u **Otro servicio**. Ingresá el importe y, si querés, el consumo aproximado en kWh para luz o m³ para gas. En **Otro servicio** escribí también el nombre. Desde **Más opciones** podés cambiar el nombre o la unidad y completar proveedor, vencimiento o detalle de la factura.
+
+Al guardar, se crea un gasto confirmado del período seleccionado, con pago independiente. En **Más opciones** activá **Es una estimación** si falta la factura o **Lo pago junto con el alquiler** si lo cobra la inmobiliaria. Si el gasto ya está en Movimientos, usá **Vincular gasto existente** para conservarlo. Cuando ya figura en **Servicios del mes**, tocá su importe para editarlo. **Adjuntos** en el aviso de guardado permite subir la factura.
+
+Si el proveedor informa que una factura está saldada y ya se refleja en tu saldo, marcá **Ya pagado al proveedor**. Se muestra como pagada y conserva el gasto de vivienda sin registrar otra salida de dinero. Esta opción corresponde a una factura confirmada con pago independiente, sin pagos ni reservas activas y sin repetición. Para corregirla, editá el servicio y desmarcá la casilla. Si necesitás registrar un débito desde una cuenta, usá **Pagar concepto**.
+
 ### Pagar una sola vez
 
 1. En **Mi vivienda** o **Compromisos**, tocá **Ya lo pagué**. El formulario muestra un único importe para los conceptos conjuntos de ese mes y moneda.

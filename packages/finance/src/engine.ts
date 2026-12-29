@@ -446,18 +446,20 @@ function movementViews(data: FinanceData, livePeriod: string, today: string, now
     const loan = row.loanId ? loans.get(row.loanId) : undefined;
     const payoff = row.kind === "loan" && row.loanId ? payoffs.get(row.loanId) : undefined;
     const closed = payoff && paidInFull(payoff, payments);
-    const historic = row.kind === "loan" && row.installment && loan && row.installment <= loan.paid;
-    const complete = historic || paidInFull(row, payments);
+    // Provider settlement and previous loan installments close a liability without a ledger payment.
+    const external = row.housing?.settledExternally;
+    const settledOutsideLedger = external || (row.kind === "loan" && row.installment && loan && row.installment <= loan.paid);
+    const complete = settledOutsideLedger || paidInFull(row, payments);
     const released = row.reservationOnly && row.released;
     const status = row.cancelled || released ? "cancelled" : row.kind === "control" || historical ? "control"
       : statement ? "included" : complete ? "paid" : paid > 0n ? "partial" : "pending";
     const reason = row.cancelled ? "Anulado" : released ? "Reserva liberada" : row.kind === "control" ? "Control de conciliación"
       : historical ? "Resumen histórico excluido de la proyección"
-      : statement ? "Incluido en el resumen" : complete ? "Ya registrado en caja"
+      : statement ? "Incluido en el resumen" : external ? "Pagado al proveedor fuera de caja" : complete ? "Ya registrado en caja"
       : row.excluded ? "Excluido de la proyección" : loan?.archived ? "Préstamo archivado"
       : closed ? "Préstamo cancelado" : payoff && row.period >= payoff.period ? "Cancelación anticipada prevista"
       : null;
-    const remaining = historic || released ? "0.00" : historical || outstanding === null ? null : decimal(outstanding);
+    const remaining = settledOutsideLedger || released ? "0.00" : historical || outstanding === null ? null : decimal(outstanding);
     const open = status === "pending" || status === "partial";
     const actionable = open && !closed && !loan?.archived && !(row.kind === "payoff" && row.excluded);
     const held = reason === null ? hold(row, paid) : 0n;
@@ -474,7 +476,7 @@ function movementViews(data: FinanceData, livePeriod: string, today: string, now
     const commitment = due ? expected : held;
     const committed = applies && commitment !== null ? decimal(commitment) : null;
     const view: MovementView = {
-      ...row, status, reason, remaining, paid: historic && amount !== null ? amount : decimal(paid),
+      ...row, status, reason, remaining, paid: settledOutsideLedger && amount !== null ? amount : decimal(paid),
       committed, reservedRemaining: decimal(held), historical: oldImport, creditApplied: "0.00",
       included: reason === null,
       overdue: actionable && reason === null && !oldImport && Boolean(row.due && row.due < today),

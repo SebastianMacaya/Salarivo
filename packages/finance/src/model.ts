@@ -38,6 +38,7 @@ export type MovingOption = {
 };
 export type HousingLine = {
   leaseId: string; part: "rent"|"fee"|"service"|"other"; joint: boolean;
+  settledExternally?: boolean;
   include?: boolean; frequency?: number; statementKey?: string; provider?: string;
   billedFrom?: string; billedTo?: string; units?: string; unit?: string; fixed?: Money; variable?: Money;
   taxes?: Money; adjustment?: string; referencePeriod?: string;

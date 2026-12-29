@@ -76,6 +76,37 @@ test("fixed-base and compound scenarios preserve precision until the last step",
   assert.equal(scenarioAmount({ ...scenario, steps, baseAmount: null }, month), null);
 });
 
+test("a utility settled with its provider counts as consumption without a new debit or outstanding balance", () => {
+  const service = movement("utility", { period: "2032-04", due: "2032-04-22", categoryId: "home",
+    housing: { leaseId: "home", part: "service", joint: false, settledExternally: true } });
+  const data = ledger(service);
+  const summary = financeSummary(data, service.period, options);
+  const item = summary.items[0]!;
+  assert.equal(item.status, "paid");
+  assert.equal(item.paid, "23.50");
+  assert.equal(item.remaining, "0.00");
+  assert.equal(item.reason, "Pagado al proveedor fuera de caja");
+  assert.equal(item.committed, null);
+  assert.equal(item.projected, null);
+  assert.equal(item.overdue, false);
+  assert.equal(item.payable, false);
+  assert.deepEqual(summary.todayItems, []);
+  assert.equal(summary.ARS.available, "321.50");
+  assert.equal(summary.ARS.pending, "0.00");
+  assert.equal(summary.ARS.projected, summary.ARS.opening);
+  assert.equal(summary.ARS.paid, "0.00");
+  assert.deepEqual(cashStatistics(data, summary, "ARS").flows, []);
+  assert.equal(summary.ARS.consumption, "23.50");
+  assert.equal(summary.ARS.categories[0]?.amount, "23.50");
+  assert.equal(financeSummary(data, month, options).ARS.available, "321.50");
+
+  delete service.housing!.settledExternally;
+  const reopened = financeSummary(data, month, options);
+  assert.equal(reopened.todayItems[0]?.overdue, true);
+  assert.equal(reopened.ARS.available, "298.00");
+  assert.equal(reopened.ARS.balance, "321.50");
+});
+
 test("latest cutoff per account absorbs old postings, ignores future snapshots and preserves cash received", () => {
   const data = ledger(movement("deposit", { kind: "income", amount: "80" }), movement("food"));
   data.balances.push({ id: "future", at: "2032-06-01T12:00:00Z", amount: "100", accountId: "wallet" });

@@ -88,6 +88,15 @@ test('Los pagos previos, las coincidencias sin vincular y los totales inconsiste
   assert.equal(matchCharge(hints.charges[0],[unbound]).target,'');
 });
 
+test('Una liquidación no reemplaza un servicio ya pagado al proveedor aunque no genere pago de caja',()=>{
+  const data = fixture();
+  data.movements.push({...rent,id:crypto.randomUUID(),label:'Agua',amount:'8.12',certainty:'confirmed',reserved:undefined,
+    housing:{leaseId:lease.id,part:'service',joint:false,settledExternally:true}});
+  const draft = statementDraft(data,lease,period,hints);
+  draft.lines[3].target=String(draft.lines[0].row);
+  assert.throws(()=>statementChanges(data,lease,draft,key),/ya tiene pagos/);
+});
+
 test('Registros de otro contrato, moneda o período no se pueden reemplazar con una liquidación',()=>{
   const data = fixture();
   const other = {...lease,id:crypto.randomUUID()};
