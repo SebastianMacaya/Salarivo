@@ -52,6 +52,7 @@ import { createStepUpGate, type StepUpGate } from './sensitive-action';
 import { uploadFile, type AuthorizedUpload } from './storage-upload';
 
 const DocumentReview = lazy(() => import('./document-review').then((module) => ({ default: module.DocumentReview })));
+const Finance = lazy(() => import('./finance'));
 
 const API_ROOT = process.env.NEXT_PUBLIC_API_BASE_URL
   ?? (process.env.NODE_ENV === 'production' ? '/api/v1' : 'http://localhost:3001/api/v1');
@@ -1161,11 +1162,12 @@ function AccessScreen({ initialError, initialMode, onAuthenticated, onGoogleRegi
   );
 }
 
-type Section = 'summary' | 'jobs' | 'import' | 'history' | 'settings' | 'termination';
+type Section = NonNullable<OwnerLocation['section']>;
 type AppNavigationOptions = { currencyCode?: string | null; documentId?: string; employmentContext?: string | null; employmentId?: string | null; tab?: HistoryTab; period?: string | null; perspective?: EconomicPerspective | null; range?: (typeof evolutionRanges)[number][0]; status?: OwnerLocation['status'] };
 type NavigateApp = (section: Section, options?: AppNavigationOptions) => void;
 const sections: Array<{ id: Section; label: string; icon: string }> = [
   { id: 'summary', label: 'Resumen', icon: '⌂' },
+  { id: 'finance', label: 'Finanzas', icon: '$' },
   { id: 'jobs', label: 'Empleos', icon: '▣' },
   { id: 'import', label: 'Importar', icon: '↑' },
   { id: 'history', label: 'Historial', icon: '≋' },
@@ -1327,6 +1329,9 @@ function PrivateApp({ user, authNotice, onAuthNoticeDismiss, onUserChanged, onLo
         {authNotice && <p className="message success" aria-live="polite">{authNotice} <button type="button" className="text-button" onClick={onAuthNoticeDismiss}>Cerrar</button></p>}
         {section === 'summary' && !user.primaryCountryConfirmedAt && !countryDismissed && <div className="page country-onboarding"><CountrySettings api={api} dismissible onDismiss={() => setCountryDismissed(true)} onConfirmed={(profile) => onUserChanged({ ...user, primaryCountryCode: profile.primaryCountryCode, primaryCountryConfirmedAt: profile.primaryCountryConfirmedAt })} /></div>}
         {section === 'summary' && <Summary key={refreshKey} user={user} onNavigate={navigate} />}
+        {section === 'finance' && <Suspense fallback={<div className="page" role="status">Cargando finanzas…</div>}>
+          <Finance key={user.id} ownerId={user.id} api={api} onUploadReceipt={() => navigate('import')} onBusyChange={setImportBusy} />
+        </Suspense>}
         {section === 'jobs' && <Employments key={refreshKey} primaryCountryCode={user.primaryCountryCode} selectedLocation={ownerLocation} onNavigate={navigate} runSensitive={sensitiveActions.runSensitive} />}
         {section === 'import' && <Importer onBusyChange={setImportBusy} onDone={() => setRefreshKey((n) => n + 1)} />}
         {section === 'history' && <History key={refreshKey} initialLocation={ownerLocation} onLocationChange={updateHistoryLocation} onNavigate={navigate} runSensitive={sensitiveActions.runSensitive} />}
@@ -1904,7 +1909,10 @@ function Summary({ user, onNavigate }: { user: User; onNavigate: NavigateApp }) 
 
   return (
     <div className="page" aria-busy={historyLoading || documentsLoading}>
-      <PageHeader eyebrow="Resumen personal" title={`Hola, ${user.displayName?.split(' ')[0] || 'bienvenido'}`} action={<button className="button primary" onClick={() => onNavigate('import')}>Importar recibos</button>} />
+      <PageHeader eyebrow="Resumen personal" title={`Hola, ${user.displayName?.split(' ')[0] || 'bienvenido'}`} action={<div className="setting-actions inline-actions">
+        <button type="button" className="button secondary" onClick={() => onNavigate('finance')}>Mis finanzas</button>
+        <button type="button" className="button primary" onClick={() => onNavigate('import')}>Importar recibos</button>
+      </div>} />
       {historyError && <p className="message error" role="alert">{historyError} <button type="button" className="text-button" disabled={historyLoading} onClick={() => void loadHistory()}>{historyLoading ? 'Reintentando…' : 'Reintentar análisis'}</button></p>}
       {historyLoading && !history && <SummaryLoading />}
       {history && context && scope ? <>

@@ -1,5 +1,11 @@
 # Alcance del producto
 
+## Finanzas personales
+
+El titular puede usar [Finanzas](finanzas.md) con o sin recibos. Cada cuenta empieza sin registros financieros. Permite registrar ingresos, saldos, gastos, transferencias, resúmenes, cuotas, préstamos, presupuestos y escenarios. Las correcciones y las asociaciones entre comercios y categorías son privadas. Un recibo puede respaldar un ingreso registrado, pero su extracción por sí sola no acredita dinero.
+
+El [importador financiero](architecture/personal-finance.md) lee planillas XLSX y resúmenes Visa con texto en el dispositivo. El circuito de documentos laborales sigue admitiendo únicamente los PDF salariales soportados. Las acciones de pago, transferencia y cancelación registran operaciones indicadas por el titular sin acceder al banco.
+
 > Estado operativo (2026-09-01): el corte previo del MVP está desplegado en producción en [www.salarivo.cloud](https://www.salarivo.cloud/) con múltiples cuentas activas de personas reales. La capa de contexto económico está implementada en el código actual, pero esta fuente no acredita todavía su despliegue productivo; visión, V2 y V3 siguen siendo objetivos. La disponibilidad productiva no demuestra que estén cerrados los pendientes legales, de privacidad, backups, aislamiento y operación documentados en [Políticas legales](legal/policies.md) y la [auditoría de privacidad y seguridad](security/privacy-security-audit-2026-08-30.md).
 
 ## Visión

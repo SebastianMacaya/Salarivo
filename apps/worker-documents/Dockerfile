@@ -11,6 +11,7 @@ COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY apps/worker-documents/package.json apps/worker-documents/package.json
 COPY packages/database/package.json packages/database/package.json
+COPY packages/finance/package.json packages/finance/package.json
 COPY packages/economic-data/package.json packages/economic-data/package.json
 COPY packages/jurisdictions/package.json packages/jurisdictions/package.json
 RUN npm ci --omit=dev --workspace @salarivo/worker-documents --workspace @salarivo/database --workspace @salarivo/economic-data --workspace @salarivo/jurisdictions --include-workspace-root=false

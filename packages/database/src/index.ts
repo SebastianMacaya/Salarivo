@@ -87,7 +87,7 @@ export async function withTransaction<T>(work: (client: PoolClient) => Promise<T
   }
 }
 
-export function migrate(): Promise<void> {
+export function migrate(): Promise<number> {
   return runMigrations(pool);
 }
 

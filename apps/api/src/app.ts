@@ -35,6 +35,7 @@ import {
 } from "./admin-rbac.ts";
 import { registerAdminRoutes } from "./admin-routes.ts";
 import { registerDataRoutes } from "./data-routes.ts";
+import { registerFinanceRoutes } from "./finance-routes.ts";
 import type { Storage } from "./storage.ts";
 import { registerGoogleAuthRoutes } from "./google-auth-routes.ts";
 import { createGoogleOidc, type GoogleOidcClient } from "./google-oidc.ts";
@@ -2034,6 +2035,7 @@ export async function buildApp(
   );
 
   await registerJurisdictionRoutes(app, { config, requireAuth, ApiError });
+  registerFinanceRoutes(app, { requireAuth, ApiError });
 
   await registerDataRoutes(app, {
     config,

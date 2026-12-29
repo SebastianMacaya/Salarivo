@@ -3443,7 +3443,7 @@ async function queueSupervisor(s3: S3Client, config: WorkerConfig, signal: Abort
 async function main(): Promise<void> {
   const config = loadConfig();
   startupStage = 'migrations';
-  await migrate();
+  const schemaVersion = await migrate();
   const s3 = new S3Client({
     credentials: { accessKeyId: config.storageAccessKey, secretAccessKey: config.storageSecretKey },
     endpoint: config.storageEndpoint,
@@ -3459,7 +3459,7 @@ async function main(): Promise<void> {
   process.once('SIGTERM', stop);
   const maintenance = maintenanceLoop(s3, config, abort.signal);
   const queue = queueSupervisor(s3, config, abort.signal);
-  log('worker_maintenance_started');
+  log('worker_maintenance_started', { schemaVersion });
   try {
     await Promise.all([maintenance, queue]);
   } finally {

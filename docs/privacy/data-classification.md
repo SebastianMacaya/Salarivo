@@ -13,6 +13,14 @@
 
 Un dato derivado mantiene la clase del origen si permite inferir información Restricted. Una cotización o variación de IPC global puede ser Public; al combinarla con un salario, el equivalente, ajuste y cambio resultantes son Restricted. Hashes de documentos e identificadores pseudónimos no se consideran anónimos.
 
+## Finanzas personales
+
+Son `Restricted` los saldos, ingresos, consumos, tarjetas, préstamos, previsiones, categorías, reglas personales, notas, archivos, filas de origen, huellas de importación y versiones del titular. La cuenta identifica tarjetas por alias. Se rechazan secuencias largas de dígitos en sus alias y titulares. Los campos libres no deben contener números de tarjeta, códigos ni credenciales. El modo privacidad reduce exposición en pantalla. Los archivos descargados conservan los valores sin enmascarar.
+
+El navegador lee Excel y resúmenes Visa locales para revisión, sin enviarlos al OCR salarial. La API recibe los registros elegidos y su procedencia para conciliación. La consulta opcional de DolarAPI usa una URL pública fija y no incluye datos personales. Las reglas de clasificación permanecen en la cuenta y quedan fuera de entrenamiento y telemetría.
+
+El [ADR 0021](../adr/0021-personal-finance.md) identifica la diferencia entre este tratamiento y el alcance documentado en los textos 1.1. Queda pendiente la revisión por el responsable. No se modifica la evidencia de aceptación existente.
+
 ## Minimización
 
 Antes de persistir un campo:
@@ -68,6 +76,7 @@ Prohibido:
 - request/response bodies genéricos;
 - contenido/documento/OCR;
 - salario y conceptos;
+- saldos, pagos, movimientos, categorías, referencias de importación y proyecciones privadas;
 - CUIT/CUIL/DNI completos;
 - cookies, tokens, contraseñas y claves;
 - códigos OIDC, `state`, `nonce`, PKCE verifier y `sub` del proveedor;

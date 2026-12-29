@@ -2,6 +2,8 @@
 
 Aplicación privada para convertir recibos de sueldo en un historial salarial y laboral estructurado, verificable y controlado por su dueño.
 
+La sección opcional [Finanzas](docs/finanzas.md) permite relacionar un ingreso con el recibo del titular, registrar gastos, conciliar saldos y proyectar compromisos en ARS y USD. Cada persona administra sus propias categorías y reglas. Ver [arquitectura y validación](docs/architecture/personal-finance.md).
+
 > Estado operativo (2026-09-01): Salarivo está desplegado en producción en [www.salarivo.cloud](https://www.salarivo.cloud/) con web, API, worker, PostgreSQL y object storage privado activos. Existen múltiples cuentas activas de personas reales. Esta evidencia reemplaza el estado anterior de preview frontend/local-only, pero no constituye certificación de seguridad ni de cumplimiento legal y no cierra por sí sola los P0 documentados.
 >
 > Actualización legal (2026-09-05): los Términos y el Aviso 1.1 reemplazan la versión 1.0 mediante registros nuevos en local y producción, con reaceptación y constancias anteriores intactas. Los textos fueron provistos y autorizados para publicación por el operador; esto no acredita revisión profesional ni cierra por sí solo los riesgos legales documentados. Ver [Políticas legales](docs/legal/policies.md).

@@ -8,6 +8,7 @@ La web usa React 19, Vinext/Vite, CSS global y módulos CSS para revisión, viso
 | --- | --- | --- |
 | Acceso | Google, registro legal, MFA, onboarding, reaceptación, constancia de baja | Historia promocional antes del ingreso, alturas `100vh`, padding acumulado, tokens largos |
 | Resumen | Indicadores, evolución, documentos recientes, carga/error/vacío | CSS desktop, montos sin límite de ancho, encabezados grandes y saltos durante cargas lentas |
+| Finanzas | Resumen mensual, movimientos, pagos, cuentas, tarjetas, préstamos, presupuestos, proyección, categorías, importación y ajustes | Separar información confirmada, estimaciones y pendientes en pantallas pequeñas |
 | Empleos | Lista, detecciones, detalle, favoritos, alta/edición/asociación | Título truncado junto al estado, grillas rígidas, dialogs sin aislamiento nativo y borradores perdidos al volver |
 | Importación | Selector PDF múltiple, lote recuperado, progreso/errores/cancelación | Copy de drag-and-drop, mensajes truncados y exceso de altura |
 | Historial | Resumen/comparación, evolución nominal/USD, poder adquisitivo, anual, conceptos | Tablas mobile específicas repetidas, celdas con montos largos, tooltip fijo |

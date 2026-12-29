@@ -233,8 +233,12 @@ function parsePositiveDecimal(value: string, field: string): ParsedDecimal {
   return parsed;
 }
 
-function parseMoney(value: string, field: string): bigint {
-  const parsed = parseDecimal(value, field, 2, 18);
+type MoneyScope = "individual" | "aggregate";
+
+export function parseMoney(value: string, field: string, scope: MoneyScope = "individual"): bigint {
+  // A total of 20,000 16-digit entries converted at an 18-digit rate can
+  // need up to 39 integer digits. Keep the individual salary limit intact.
+  const parsed = parseDecimal(value, field, 2, scope === "aggregate" ? 40 : 18);
   return parsed.coefficient * 10n ** BigInt(2 - parsed.scale);
 }
 
@@ -242,7 +246,7 @@ function powerOfTen(scale: number): bigint {
   return 10n ** BigInt(scale);
 }
 
-function roundDivide(numerator: bigint, denominator: bigint): bigint {
+export function roundDivide(numerator: bigint, denominator: bigint): bigint {
   if (denominator <= 0n) throw new RangeError("denominator must be positive");
   const negative = numerator < 0n;
   const absolute = negative ? -numerator : numerator;
@@ -250,7 +254,7 @@ function roundDivide(numerator: bigint, denominator: bigint): bigint {
   return negative ? -result : result;
 }
 
-function formatFixed(value: bigint, scale: number): string {
+export function formatFixed(value: bigint, scale: number): string {
   const negative = value < 0n;
   const absolute = negative ? -value : value;
   const divisor = powerOfTen(scale);
@@ -409,8 +413,8 @@ export function convertMoney(input: {
   readonly fromCurrencyCode: string;
   readonly toCurrencyCode: string;
   readonly rate: ExchangeRateQuote | null;
-}): string | null {
-  const amount = parseMoney(input.amount, "amount");
+}, scope: MoneyScope = "individual"): string | null {
+  const amount = parseMoney(input.amount, "amount", scope);
   const from = requireCurrencyCode(input.fromCurrencyCode, "fromCurrencyCode");
   const to = requireCurrencyCode(input.toCurrencyCode, "toCurrencyCode");
   if (from === to) throw new TypeError("fromCurrencyCode and toCurrencyCode must differ");

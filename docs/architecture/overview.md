@@ -1,5 +1,7 @@
 # Arquitectura general
 
+El módulo opcional de [finanzas personales](personal-finance.md) comparte la sesión del titular, la API y PostgreSQL. La migración 034 agrega la persistencia de sus registros. La vinculación de ingresos consulta la extracción salarial activa y no modifica liquidaciones.
+
 > Estado operativo (2026-09-01): el corte previo del MVP está desplegado en producción con múltiples cuentas activas. La capa económica está implementada en el código actual, pero este documento no acredita todavía su despliegue productivo. Las capacidades futuras del diagrama siguen siendo objetivo, no comportamiento actual; los riesgos abiertos se distinguen de las garantías ya demostradas.
 
 ## Estilo

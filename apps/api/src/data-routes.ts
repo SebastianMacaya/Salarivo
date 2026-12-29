@@ -360,6 +360,12 @@ const exportSections = [
       mfa_verified_at AS "secondFactorVerifiedAt", device_type AS "deviceType",
       browser_family AS browser, os_family AS "operatingSystem"
       FROM sessions WHERE user_id = $1 ORDER BY created_at, id`],
+  ["finances", `SELECT collection, revision, current_version AS "currentVersion",
+      created_at AS "createdAt", updated_at AS "updatedAt",
+      payload - ARRAY['accountId','cardId','fromId','toId','loanId','movementId','groupId',
+        'planId','categoryId','budgetId','parentId','paymentId','sourceId','evidence','splits'] AS details,
+      (SELECT jsonb_agg(part - 'categoryId') FROM jsonb_array_elements(payload->'splits') part) AS splits
+      FROM finance_records WHERE user_id = $1 ORDER BY revision, id`],
   ["privacyRequests", `SELECT operation_type AS "type", status,
       created_at AS "requestedAt", started_at AS "startedAt", completed_at AS "completedAt"
       FROM privacy_operations WHERE user_id = $1 ORDER BY created_at, id`],
@@ -1145,7 +1151,7 @@ function privacyExportStream(
       if (account.rowCount !== 1) throw new Error("EXPORT_ACCOUNT_NOT_FOUND");
       const row = account.rows[0];
       yield JSON.stringify({
-        format: "salarivo-user-export-v5",
+        format: "salarivo-user-export-v6",
         exportedAt: new Date().toISOString(),
         account: {
           email: row.email,

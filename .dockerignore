@@ -1,4 +1,7 @@
 .git
+.local
+**/*.xlsx
+**/*.xls
 .env
 node_modules
 **/node_modules

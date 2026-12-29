@@ -1,0 +1,18 @@
+.stack, .stack form, .block, .row { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.stack { max-width: 850px; width: 100%; overflow-wrap: anywhere; }
+.stack summary { cursor: pointer; padding-block: 8px; font-size: 1rem; font-weight: 650; color: var(--ink); }
+.stack details[open] > summary { border-bottom: 1px solid var(--line); padding-bottom: 16px; margin-bottom: 18px; }
+.stack p { margin: 0; font-size: 14px; color: var(--muted); line-height: 1.55; }
+.stack h3 { margin: 0; font-size: 1rem; }
+.stack :is(input:not([type="checkbox"]),select,textarea) { width: 100%; max-width:100%; min-width: 0; font-size: 16px; }
+.stack label { min-width: 0; }
+.stack .check { display: flex; gap: 10px; align-items: center; }
+.check input { width: 20px; height: 20px; flex: 0 0 20px; accent-color: var(--green); }
+.stack button { min-height: 44px; white-space: normal; }
+.block { padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
+.result { padding: 14px; border-radius: 12px; background: var(--green-soft); font-variant-numeric: tabular-nums; }
+.line { display: flex; gap: 8px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+@media(min-width: 760px) {
+  .row { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .stack button { justify-self: start; }
+}

@@ -51,6 +51,8 @@ flowchart LR
     Worker --> Sandbox[Parsers / OCR aislados]
     Worker -. PDF completo con fallback habilitado .-> Vendor[GLM-OCR externo]
     Worker -. serie pública + rango .-> Economic[Datos Argentina]
+    FinancialFile[Archivo financiero local] --> Web
+    API -. referencia pública fija .-> FX[DolarAPI]
     API --> Telemetry[Logs / métricas sanitizados]
     Worker --> Telemetry
 ~~~
@@ -61,6 +63,11 @@ Nada que cruce desde Internet, navegador, storage, documento o proveedor económ
 
 | Amenaza | Controles requeridos | Verificación |
 | --- | --- | --- |
+| Cruce de libros, referencias ajenas o cambio de sesión en otra pestaña | La sesión determina el dueño. La API verifica coincidencia con el usuario esperado en la web, referencias financieras locales y titular del recibo | [Integración](../../apps/api/test/integration/finance.integration.ts) con dos titulares, mismo UUID de registro, sesión cambiada, historial, recibos, exportación y borrado |
+| Pago repetido, edición concurrente o conciliación duplicada | Bloqueo por titular, revisión, identificador y huella de operación, pago corregido por reversión y filas únicas por archivo y ubicación | Reintentos, solicitudes simultáneas, reversión y reimportación en la integración financiera |
+| Archivo financiero no confiable | [Lectura local](../../apps/web/app/finance-import-read.ts) de hasta 10 MiB, PDF.js con límite de páginas y rechazo de acciones JavaScript y adjuntos detectados, XLSX con límites de expansión y XML sin DTD ni ejecución de fórmulas. La API valida los registros aun si el cliente omite la revisión | [Fixtures de importación](../../apps/web/test/finance-import.test.ts) y pruebas de validación en la API. El proceso del navegador sigue expuesto al costo de archivos complejos y a defectos del parser |
+| PDF oculto en un contenedor ambiguo | Se admite un PDF directo o un sobre MIME bancario de dos partes. Se descarta la línea XML de hasta 4 MiB sin interpretarla. Se limitan los encabezados a 128 bytes por línea y se controla la apertura, separación y cierre del sobre antes de entregar únicamente los bytes del PDF al lector | [Pruebas sintéticas](../../apps/web/test/finance-import-pdf.test.ts) con separadores inconsistentes, partes adicionales, documentos concatenados, firmas ZIP y huellas normalizadas |
+| Cotización externa manipulada o filtración a través de la consulta | La API usa un destino fijo de DolarAPI sin redirecciones, limita tiempo y bytes, valida precios y fecha y omite los datos del usuario | [Pruebas de proveedor](../../apps/api/test/finance-quote.test.ts) con respuestas sintéticas válidas, excesivas e inválidas |
 | IDOR / broken access control | ownership server-side en servicio, scopes mínimos, IDs opacos, RLS opcional; el método de login nunca altera el owner UUID | usuario Google A lee/edita/borra recurso de usuario Google B |
 | Enumeración / deduplicación lateral | respuestas uniformes, checksum consultado por userId, sin dedup observable global | mismo hash entre usuarios no revela existencia |
 | Malware | scanner privado antes de extracción, cuarentena fail closed | archivo de prueba antivirus no avanza |

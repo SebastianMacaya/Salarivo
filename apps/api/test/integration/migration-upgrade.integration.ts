@@ -47,9 +47,11 @@ test('populated pre-020 databases upgrade without rewriting historical SQL or le
     const url = new URL(process.env.DATABASE_URL!);
     url.searchParams.set('options', `-csearch_path=${schema},public`);
     isolated = new Pool({ connectionString: url.href });
-    await runMigrations(isolated);
+    const schemaVersion = await runMigrations(isolated);
     const rows = (await client.query('SELECT version,checksum FROM schema_migrations ORDER BY version')).rows;
     assert.equal(rows.length,migrations.length);
+    assert.equal(schemaVersion, rows.at(-1).version);
+    assert.equal(await runMigrations(isolated), schemaVersion);
     assert.equal(rows.find((row)=>row.version===20)?.checksum,historical.checksum);
     const after = (await client.query('SELECT trigger_kind,base_extraction_run_id FROM processing_jobs WHERE id=$1',[jobId])).rows[0];
     assert.deepEqual(after,{trigger_kind:'USER_REPROCESS',base_extraction_run_id:runId});

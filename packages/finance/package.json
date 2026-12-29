@@ -1,0 +1,12 @@
+{
+  "name": "@salarivo/finance",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@salarivo/economic-data": "0.1.0" },
+  "exports": { ".": "./src/index.ts", "./model": "./src/model.ts" },
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}

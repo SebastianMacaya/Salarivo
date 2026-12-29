@@ -72,7 +72,7 @@ async function rollback(client: PoolClient): Promise<void> {
   }
 }
 
-export async function runMigrations(database: Pool): Promise<void> {
+export async function runMigrations(database: Pool): Promise<number> {
   const client = await database.connect();
   try {
     await client.query("SELECT pg_advisory_lock($1::bigint)", [migrationLock]);
@@ -107,6 +107,8 @@ export async function runMigrations(database: Pool): Promise<void> {
         throw error;
       }
     }
+    const applied = await client.query<{ version: number }>("SELECT max(version) AS version FROM schema_migrations");
+    return applied.rows[0]!.version;
   } finally {
     try {
       await client.query("SELECT pg_advisory_unlock($1::bigint)", [migrationLock]);

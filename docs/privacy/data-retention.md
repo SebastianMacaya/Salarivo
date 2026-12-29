@@ -32,6 +32,9 @@ El esquema conserva una política por cuenta y la copia al documento; el product
 | ExtractionRun | PostgreSQL | historial versionado mientras exista el dato estructurado |
 | UserCorrection | PostgreSQL | mientras exista el campo corregido o hasta borrado solicitado |
 | datos estructurados | PostgreSQL | hasta eliminación del documento/cuenta según elección |
+| libro financiero, constancias de operación y versiones | PostgreSQL, `finance_books`, `finance_changes` y `finance_records` | hasta la eliminación de la cuenta, incluidas anulaciones, reversiones y referencias de conciliación |
+| archivo local de importación financiera y vista previa | memoria del navegador | se descartan al cerrar la página o descartar la vista previa. El archivo elegido permanece bajo control del titular |
+| exportación local financiera CSV o JSON | dispositivo de la persona | la descarga persiste hasta que su titular la elimine |
 | audit event | PostgreSQL/archivo seguro | plazo aprobado, metadata no sensible |
 | aceptación legal | PostgreSQL | mientras exista la cuenta; la versión publicada permanece sin relación personal al borrar la cuenta |
 | cuenta de autenticación `(provider, sub)` | PostgreSQL | mientras exista la cuenta; se elimina con ella |
@@ -80,6 +83,8 @@ Además del original:
 Cache externas, valuaciones económicas materializadas, shares e índices de búsqueda no existen en el MVP. Si se incorporan, deberán entrar en la misma orquestación y sus pruebas antes de habilitarse.
 
 La UI distingue claramente “eliminar original” de “eliminar documento y datos”.
+
+El recibo puede estar vinculado a un ingreso registrado de forma independiente. Borrar solo el original conserva esa relación. Al eliminar el registro documental, la clave externa de la [migración 034](../../packages/database/migrations/034_personal_finance.sql) limpia el vínculo en todas las versiones financieras y conserva el ingreso y sus pagos. Anular un movimiento o revertir un pago conserva el historial para su revisión. El borrado de la fila de usuario elimina por cascada el libro y sus versiones. Ver [prueba de integración](../../apps/api/test/integration/finance.integration.ts).
 
 ## Eliminar cuenta
 

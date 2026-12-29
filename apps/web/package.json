@@ -16,6 +16,7 @@
     "test": "node --test test/*.test.ts",
     "test:browser": "node test/browser/smoke.mjs",
     "test:browser:navigation": "node test/browser/navigation-smoke.mjs",
+    "test:browser:finance": "node test/browser/finance-smoke.mjs",
     "test:browser:salary-insights": "node test/browser/salary-insights-smoke.mjs",
     "test:browser:jurisdictions": "node test/browser/jurisdiction-smoke.mjs",
     "test:browser:admin": "node test/browser/admin-smoke.mjs",
@@ -32,6 +33,7 @@
     "react-dom": "19.2.8",
     "uqr": "0.1.3",
     "@salarivo/jurisdictions": "0.1.0",
+    "@salarivo/finance": "0.1.0",
     "@salarivo/economic-data": "0.1.0"
   },
   "devDependencies": {

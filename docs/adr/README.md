@@ -32,6 +32,8 @@ Los ADR 0001, 0002, 0004, 0007, 0008, 0009, 0010, 0011, 0012, 0013, 0014, 0015, 
 - [0017 — Publicación legal administrativa protegida](0017-guarded-admin-legal-publication.md)
 - [0018 — PWA instalable con caché pública explícita (Proposed)](0018-private-pwa.md)
 - [0019 — OCR neutral y fallback controlado con GLM-OCR](0019-neutral-ocr-fallback.md)
+- [0020 — Jurisdicciones laborales y simulaciones reproducibles](0020-labor-jurisdictions-and-termination-estimates.md) — Accepted.
+- [0021 — Finanzas personales y conciliación privada](0021-personal-finance.md) — Proposed.
 
 ## Formato
 
@@ -45,5 +47,3 @@ Cada ADR contiene:
 - condiciones para aceptar o reemplazar.
 
 Para cambiar una decisión Accepted, crear un ADR que la superseda o actualizarla sólo si conserva su intención. El código y los tests del mismo cambio deben respaldarla.
-
-- [0020 — Jurisdicciones laborales y simulaciones reproducibles](0020-labor-jurisdictions-and-termination-estimates.md) — Accepted.
