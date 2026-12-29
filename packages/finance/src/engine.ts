@@ -1,7 +1,7 @@
 import {
   adjustForPriceIndex, convertMoney, formatFixed, parseMoney, roundDivide, validateEconomicDateRange,
 } from "@salarivo/economic-data";
-import type { Budget, Currency, FinanceData, Loan, Movement, Scenario, Settings } from "./model.ts";
+import type { Budget, Currency, FinanceData, HabitEvent, Loan, Movement, Scenario, Settings } from "./model.ts";
 
 // The same cent arithmetic and half-away-from-zero rounding as salary analytics.
 export function cents(value: string): bigint {
@@ -57,6 +57,11 @@ const localDay = new Intl.DateTimeFormat("en-CA", {
 
 export function buenosAiresDate(asOf = new Date().toISOString()): string {
   return localDay.format(new Date(asOf));
+}
+
+// Match the local clock used by balance cutoffs and transfers in the editor.
+export function habitInstant(event: HabitEvent): number | null {
+  return event.time ? Date.parse(event.date + "T" + event.time + "-03:00") : null;
 }
 
 function monthStart(period: string, months: number): Date {
@@ -135,7 +140,7 @@ export function financialPeriod(date: string, settings?: Calendar): string {
 // A due date supplied by the owner takes precedence over the calendar estimate.
 // The projection engine's default working day alone is not evidence of a salary.
 export function nextPayday(data: FinanceData, today: string): string | null {
-  const payments = settled(data, Date.parse(today + "T23:59:59.999-03:00"));
+  const payments = settledPayments(data, Date.parse(today + "T23:59:59.999-03:00"));
   let next: string | null = null;
   for (const row of data.movements) {
     if (row.kind !== "income" || row.cancelled || row.excluded || paidInFull(row, payments)
@@ -247,7 +252,7 @@ export type SummaryOptions = {
 const credit = (row: Movement) => row.kind === "income" || row.kind === "refund";
 const effectiveAmount = (row: Movement) => row.amount ?? row.reference ?? null;
 
-function settled(data: FinanceData, now: number) {
+export function settledPayments(data: FinanceData, now: number) {
   const paid = new Map<string, bigint>();
   for (const payment of data.payments) {
     if (payment.reversed || Date.parse(payment.at) > now) continue;
@@ -265,7 +270,7 @@ function activePayoff(row: Movement) {
 }
 
 export function loanStatus(data: FinanceData, loan: Loan, asOf = new Date().toISOString()) {
-  const payments = settled(data, Date.parse(asOf));
+  const payments = settledPayments(data, Date.parse(asOf));
   const schedule = data.movements.filter((row) => !row.cancelled && row.loanId === loan.id)
     .sort((a, b) => (a.installment ?? 0) - (b.installment ?? 0) || a.period.localeCompare(b.period));
   const payoff = schedule.find(activePayoff);
@@ -350,6 +355,19 @@ function cashLedger(data: FinanceData, now: number, period: string, reserved: Ma
       if (withdrawn !== null) flows[currency].realized += outgoing - withdrawn;
     }
   }
+  // Only an explicitly reconciled debit is a new cash flow. Transfers,
+  // payments and platform results must never debit the same money again.
+  const holds = new Map<string, bigint>();
+  const today = buenosAiresDate(new Date(now).toISOString());
+  for (const event of data.habitEvents) {
+    const id = event.accountId;
+    if (!id || !event.confirmed || event.cancelled || event.date > today || currencies.get(id) !== event.unit
+      || event.movementId || event.parentId || (event.kind !== "allocated" && event.kind !== "wallet")) continue;
+    const time = habitInstant(event);
+    if (time !== null && time > now) continue;
+    if (event.impact === "debit" && time !== null && !event.transferId) post(id, time, -cents(event.value));
+    if (event.impact === "held") holds.set(id, (holds.get(id) ?? 0n) + cents(event.value));
+  }
   const accounts = data.accounts.map((account) => {
     const cut = cuts.get(account.id);
     const delta = deltas.get(account.id) ?? 0n;
@@ -358,7 +376,9 @@ function cashLedger(data: FinanceData, now: number, period: string, reserved: Ma
     const included = !account.archived && (investment
       ? account.excluded === false && account.investment?.liquidity === "immediate" : !account.excluded);
     const cap = account.investment?.withdrawable;
-    const liquid = !included ? 0n : amount !== null && cap !== undefined && cents(cap) < amount ? cents(cap) : amount;
+    const accessible = !included ? 0n : amount !== null && cap !== undefined && cents(cap) < amount ? cents(cap) : amount;
+    const habitHeld = included ? holds.get(account.id) ?? 0n : 0n;
+    const liquid = accessible === null ? null : accessible - habitHeld;
     const reservations = reserved.get(account.id) ?? [];
     const held = reservations.reduce((sum, row) => sum + cents(row.amount), 0n);
     const basis = capital.get(account.id);
@@ -366,7 +386,8 @@ function cashLedger(data: FinanceData, now: number, period: string, reserved: Ma
     return {
       id: account.id, archived: Boolean(account.archived), currency: account.currency,
       at: cut?.at ?? null, amount: amount === null ? null : decimal(amount), delta: decimal(delta),
-      included, investment, liquid: liquid === null ? null : decimal(liquid), reserved: decimal(held), reservations,
+      included, investment, liquid: liquid === null ? null : decimal(liquid), habitHeld: decimal(habitHeld),
+      reserved: decimal(held), reservations,
       available: liquid === null ? null : decimal(liquid - held),
       capital: known ? decimal(basis) : null, gain: known && amount !== null ? decimal(amount - basis) : null,
     };
@@ -375,7 +396,7 @@ function cashLedger(data: FinanceData, now: number, period: string, reserved: Ma
 }
 
 function movementViews(data: FinanceData, livePeriod: string, today: string, now: number) {
-  const payments = settled(data, now);
+  const payments = settledPayments(data, now);
   const loans = new Map(data.loans.map((loan) => [loan.id, loan]));
   const statements = new Map<string, Movement>();
   const payoffs = new Map<string, Movement>();
@@ -503,7 +524,7 @@ function consumptionFor(items: MovementView[]) {
     const total = consumptionAmount(row);
     if (total === null) continue;
     consumption += cents(total);
-    for (const part of parts(row, total)) {
+    for (const part of movementParts(row, total)) {
       if (part.amount === null) continue;
       const amount = cents(part.amount);
       const category = totals.get(part.categoryId) ?? { amount: 0n, count: 0 };
@@ -570,6 +591,7 @@ export function financeSummary(data: FinanceData, period: string, options: Summa
     const assets = reconciled.reduce((sum, account) => sum + cents(account.amount!), 0n);
     const invested = reconciled.reduce((sum, account) => account.investment ? sum + cents(account.amount!) : sum, 0n);
     const liquid = reconciled.reduce((sum, account) => sum + cents(account.liquid!), 0n);
+    const habitHeld = reconciled.reduce((sum, account) => sum + cents(account.habitHeld), 0n);
     const hasLiquid = active.some(a => a.included) ? reconciled.some(a => a.included) : reconciled.length > 0;
     const balanceUnknown = !hasLiquid || active.some(a => a.included && a.amount === null);
     const budgetReserve = todayBudgets.reduce((sum, budget) =>
@@ -615,7 +637,7 @@ export function financeSummary(data: FinanceData, period: string, options: Summa
       currency, balance: reconciled.length ? decimal(assets) : null,
       assets: reconciled.length ? decimal(assets) : null, invested: decimal(invested),
       liquid: hasLiquid ? decimal(liquid) : null, available: hasLiquid ? decimal(liquid - committed) : null,
-      reserved: decimal(earmarked), committed: decimal(committed), budgetReserve: decimal(budgetReserve),
+      reserved: decimal(earmarked), committed: decimal(committed), budgetReserve: decimal(budgetReserve), habitHeld: decimal(habitHeld),
       unconfirmed, incomplete: balanceUnknown || unconfirmed > 0,
       fees: decimal(flows[currency].fees), disbursed: decimal(flows[currency].disbursed),
       earnings: decimal(flows[currency].earnings), realized: decimal(flows[currency].realized),
@@ -634,7 +656,7 @@ export function financeSummary(data: FinanceData, period: string, options: Summa
   };
 }
 
-function parts(row: Movement, amount = effectiveAmount(row)) {
+export function movementParts(row: Movement, amount = effectiveAmount(row)) {
   if (!row.splits?.length) return [{ categoryId: row.categoryId ?? null, amount }];
   if (amount === row.amount || amount === null || !row.amount) return row.splits;
   // Allocate a partial payment in the original proportions. Rounding cumulative
@@ -662,10 +684,10 @@ function budgetViews(budgets: Budget[], items: MovementView[]): BudgetView[] {
     const cash = cashOnly(row);
     const paidOnly = cash && (row.released || row.kind === "refund");
     if (paidOnly && !cents(row.paid)) continue;
-    const actual = parts(row, cash || row.certainty !== "confirmed" ? row.paid : row.amount);
+    const actual = movementParts(row, cash || row.certainty !== "confirmed" ? row.paid : row.amount);
     const cost = paidOnly ? row.paid : row.reservedRemaining !== "0.00" && row.projected
       ? decimal(cents(row.paid) - cents(row.projected)) : effectiveAmount(row);
-    const covered = parts(row, cost);
+    const covered = movementParts(row, cost);
     for (const [i, part] of covered.entries()) {
       if (part.amount === null) continue;
       const id = row.budgetId ?? scopes.get(scope(row, row.cardId, part.categoryId))

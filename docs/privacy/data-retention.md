@@ -32,7 +32,7 @@ El esquema conserva una política por cuenta y la copia al documento; el product
 | ExtractionRun | PostgreSQL | historial versionado mientras exista el dato estructurado |
 | UserCorrection | PostgreSQL | mientras exista el campo corregido o hasta borrado solicitado |
 | datos estructurados | PostgreSQL | hasta eliminación del documento/cuenta según elección |
-| libro financiero, constancias de operación y versiones | PostgreSQL, `finance_books`, `finance_changes` y `finance_records` | hasta la eliminación de la cuenta, incluidas anulaciones, reversiones y referencias de conciliación |
+| libro financiero, hábitos, constancias de operación y versiones | PostgreSQL, `finance_books`, `finance_changes` y `finance_records` | hasta la eliminación de la cuenta, incluidas anulaciones, reversiones y referencias de conciliación |
 | archivo local de importación financiera y vista previa | memoria del navegador | se descartan al cerrar la página o descartar la vista previa. El archivo elegido permanece bajo control del titular |
 | exportación local financiera CSV o JSON | dispositivo de la persona | la descarga persiste hasta que su titular la elimine |
 | audit event | PostgreSQL/archivo seguro | plazo aprobado, metadata no sensible |

@@ -1,0 +1,57 @@
+.toolbar, .pair, .summary, .totals, .actions, .loss {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: minmax(0,1fr);
+  min-width: 0;
+}
+.toolbar, .pair { align-items: end; gap: 8px; }
+.toolbar label, .pair label {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 650;
+}
+.toolbar > div { justify-self: start; }
+.toolbar > div:last-child { justify-self: end; justify-content: flex-end; }
+.toolbar select, .pair select { text-overflow: ellipsis; font-weight: 500; }
+.summary { gap: var(--space-4); }
+.overview h2 { letter-spacing: -.025em; }
+.totals {
+  padding-block: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.totals > div { display: grid; align-content: start; justify-items: start; gap: 5px; }
+.totals strong {
+  font-size: clamp(20px, 3.3vw, 29px);
+  letter-spacing: -.035em;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+.totals strong:not([class]) { color: var(--ink); }
+.limit, .slice { border-top: 1px solid var(--line); padding-block: 10px; }
+.slice > div { margin-top: 6px; }
+.loss { gap: 6px; color: var(--danger); }
+.loss > span[aria-hidden] > span { background-color: var(--danger); }
+.actions { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 6px; }
+.actions button { padding: 7px 8px; }
+.entries { scroll-margin-block-start: 80px; }
+@media (min-width: 360px) {
+  .pair { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (min-width: 430px) {
+  .totals { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .totals > div:only-child { grid-column: 1 / -1; }
+}
+@media (max-width: 767px) {
+  .toolbar { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .toolbar select, .pair select, .pair input { padding-inline: 7px 0; }
+  .toolbar > div:only-of-type { grid-column: 1 / -1; justify-self: stretch; justify-content: space-between; }
+}
+@media (min-width: 768px) {
+  .toolbar { display: flex; flex-wrap: wrap; gap: 12px; }
+  .toolbar label { flex: 1 1 190px; }
+  .summary { grid-template-columns: minmax(0,1.25fr) minmax(0,1fr); }
+  .actions { grid-template-columns: repeat(4,minmax(0,1fr)); }
+}

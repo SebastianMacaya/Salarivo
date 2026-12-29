@@ -1,0 +1,10 @@
+.input { padding: 12px; width: 100%; resize: vertical; font-family: inherit; line-height: 1.5; font-size: 16px; border-radius: 10px; border: 1px solid var(--line); }
+.highlight, .summary { display:grid; grid-template-columns:minmax(0,1fr); gap: 10px; }
+.highlight { border-top: 4px solid #b37820; }
+.highlight .summary { padding-block: 8px; border-top: 1px solid var(--line); gap: 6px; }
+.summary h3 { font-size: 17px; }
+.amount { font-size:clamp(23px,4.3vw,32px); font-weight:740; letter-spacing: -.03em; line-height: 1.15; }
+.summary .warning, .review { color:#72480a; background:#fff4de; padding:9px 12px; border-radius:8px; }
+.summary .loss { color:var(--danger); font-weight:720; font-size:19px; }
+.review { border:0; min-height:44px; text-align:left; cursor:pointer; font-weight:700; }
+.review:hover { text-decoration:underline; }

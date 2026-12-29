@@ -3,7 +3,7 @@ import { pool, withTransaction, type PoolClient } from "@salarivo/database";
 import { ECONOMIC_SERIES_CODES } from "@salarivo/economic-data";
 import { emptyFinance, type FinanceData, type FinanceRecords } from "@salarivo/finance";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { applyChanges, FinanceError, parseCommand } from "./finance-validation.ts";
+import { applyChanges, collectionCount, FinanceError, parseCommand } from "./finance-validation.ts";
 import { publicBlueQuote } from "./finance-quote.ts";
 
 type Options = {
@@ -101,7 +101,7 @@ export function registerFinanceRoutes(app: FastifyInstance, { requireAuth, ApiEr
     schema: { body: {
       type: "object", additionalProperties: false, required: ["revision","changes","requestId"],
       properties: { revision: { type: "integer", minimum: 0 }, requestId: { type: "string", format: "uuid" },
-        changes: { type: "object", minProperties: 1, maxProperties: 13 } },
+        changes: { type: "object", minProperties: 1, maxProperties: collectionCount } },
     } },
   }, async request => {
     const owner = request.authUser!.id;

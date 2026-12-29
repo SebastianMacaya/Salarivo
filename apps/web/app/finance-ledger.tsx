@@ -3,6 +3,7 @@ import {
   amountOf, buenosAiresDate, cents, decimal, financialPeriod, isCardLine,
   type Currency, type Movement, type Transfer,
 } from '@salarivo/finance';
+import { canMark, mark, personalUses } from './finance-habit-mark';
 import { incomeSources } from './finance-entry';
 import { dateLabel, money, periodLabel, timestampLabel } from './format';
 import { MoneyValue, SensitiveValue, usePrivacyMode } from './privacy-mode';
@@ -151,11 +152,11 @@ export function Movements(workspace: Workspace & { filters: Filters; onUploadRec
       && search([m.label,m.group,m.merchant,m.amount,money(m.amount,m.currency),m.date,m.due,names,...m.tags ?? []]))
       rows.push({day,entry:m,accounts:names});
   }
-  if ((!ids || filters.cash) && (!kind || kind === 'transfer') && !card && !category && (!status || ['paid','cancelled'].includes(status))) {
+  if ((!kind || kind === 'transfer') && !card && !category && (!status || ['paid','cancelled'].includes(status))) {
     for (const t of data.transfers) {
       const day = buenosAiresDate(t.at);
       const from = accounts.get(t.fromId), to = accounts.get(t.toId);
-      if (!from || !to || (!all && financialPeriod(day,data.settings) !== summary.period) || (date && day !== date)
+      if ((ids && !ids.has(t.id)) || !from || !to || (!all && financialPeriod(day,data.settings) !== summary.period) || (date && day !== date)
         || (account && account !== t.fromId && account !== t.toId) || (currency && from.currency !== currency && to.currency !== currency)
         || (status && (status === 'cancelled') !== !!t.reversed) || !search(['Transferencia',from.label,to.label,t.amount,t.received,money(t.amount,from.currency)])) continue;
       rows.push({day,transfer:t});
@@ -211,6 +212,8 @@ export function Movements(workspace: Workspace & { filters: Filters; onUploadRec
         && <>· Importe <MoneyValue value={total} currency={selectedRows[0].currency} /></>}</strong>
       <div className={styles.actions}>
         <button className="button secondary" disabled={selectedRows.length > 300} onClick={() => open({ type: 'classify', items: data.movements.filter(m => selectedIds.has(m.id)) })}>Clasificar selección</button>
+        {selectedRows.every(canMark) && <button className="button secondary" disabled={selectedRows.length > 300}
+          onClick={() => open({type:'mark',items:data.movements.filter(m => selectedIds.has(m.id))})}>Marcar selección</button>}
         {mayPay && <button className="button primary" onClick={() => open({ type: 'payment', items: selectedRows })}>{['income','refund'].includes(selectedRows[0].kind) ? 'Cobrar selección' : 'Pagar selección'}</button>}
         <button className="text-button" onClick={() => setSelected([])}>Limpiar selección</button>
       </div>
@@ -248,6 +251,16 @@ export function Movements(workspace: Workspace & { filters: Filters; onUploadRec
               {!hidden && <button className="text-button" onClick={() => open(m.reservationOnly && !m.released && (m.status === 'pending' || m.status === 'partial') ? {type:'reserve', item:raw} : { type: 'entry', kind: m.kind, item: raw })}>Editar</button>}
               {!hidden && m.payable && <button className="button compact" onClick={() => open({ type: 'payment', items: [m] })}>{['income','refund'].includes(m.kind) ? 'Registrar cobro' : 'Registrar pago'}</button>}
             </div>
+            {!hidden && canMark(m) && <div className={styles.actions}>
+              <button className="text-button" aria-pressed={!!m.avoidable}
+                onClick={()=>void workspace.save({movements:[m.avoidable ? {...mark(raw),avoidable:false} : mark(raw,'avoid')]},
+                  m.avoidable ? 'Gasto fuera del seguimiento' : 'Gasto marcado como evitable')}>
+                {m.avoidable ? 'Quitar de evitables' : 'Podría haber evitado este gasto'}
+              </button>
+              <button className="text-button" onClick={()=>open({type:'mark',items:[raw]})}>
+                {m.personalUse ? personalUses[m.personalUse] : 'Marca personal'} ▾
+              </button>
+            </div>}
             <MovementDetail item={m} workspace={workspace} />
           </div>
         </article>

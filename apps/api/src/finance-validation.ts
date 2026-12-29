@@ -1,4 +1,7 @@
-import { cents, initialRecordLimit, isCardLine, type FinanceChanges, type FinanceData, type FinanceRecords, type Movement } from "@salarivo/finance";
+import {
+  buenosAiresDate, cents, habitInstant, initialRecordLimit, isCardLine,
+  type FinanceChanges, type FinanceData, type FinanceRecords, type HabitEvent, type Movement,
+} from "@salarivo/finance";
 import { convertMoney } from "@salarivo/economic-data";
 
 type Collection = keyof FinanceRecords;
@@ -46,7 +49,33 @@ const meta = { id: uuid, createdAt: optional(at), updatedAt: optional(at) };
 const ref = optional(uuid);
 const sourceId = match(/^[a-f0-9]{64}$/);
 const sourceRow = match(/^[a-zA-Z0-9_-]{1,32}$/);
+const habitAmount = match(/^-?(0|[1-9]\d{0,15})(\.\d{1,8})?$/);
+const habitLimit = fields({
+  metric: oneOf("allocated", "deposits", "loss", "count"), window: oneOf("day", "week", "month", "period"),
+  value: money, alerts: list(v => typeof v === "number" && [50, 80, 100, 101].includes(v), 4),
+});
 const schemas: Record<Collection, Validator> = {
+  habits: fields({
+    ...meta, label, kind: oneOf("general", "gaming"), currency, categoryIds: optional(list(uuid, 100)),
+    archived: flag, limits: optional(list(habitLimit, 16)), pauseUntil: optional(date), noDeposits: flag, repeatWarning: flag,
+    references: optional(fields({
+      income: optional(positive), housing: optional(positive), rent: optional(positive),
+      loan: optional(positive), goal: optional(positive), asOf: date,
+    })),
+  }),
+  habitEvents: fields({
+    ...meta, habitId: uuid, kind: oneOf("allocated", "wallet", "deposit", "withdrawal", "opening", "closing",
+      "fee", "conversion", "bonus", "adjustment", "manualLoss", "kept", "settlement"),
+    date, time: optional(match(/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/)), unit: oneOf("ARS", "USD", "USDT"),
+    value: habitAmount, rate: optional(rate), rateSource: detail, accountId: ref, wallet: detail, platform: detail,
+    voucher: detail, notes, group: detail, movementId: ref, transferId: ref, parentId: ref,
+    confirmed: bool, excluded: flag, cancelled: flag, impact: oneOf("pending", "reflected", "debit", "held", "linked", "none"),
+    sourceKey: optional(match(/^[a-zA-Z0-9_-]{1,96}$/)), lossFrom: optional(date),
+    settlement: optional(fields({
+      from: date, to: date, opening: money, deposits: money, withdrawals: money, closing: money,
+      fees: optional(money), bonuses: optional(money), adjustments: optional(signed),
+    })),
+  }),
   accounts: fields({
     ...meta, label, currency, bank: detail, archived: flag, notes, excluded: flag,
     type: optional(oneOf("bank", "wallet", "cash", "investment", "other")),
@@ -102,9 +131,12 @@ const schemas: Record<Collection, Validator> = {
     referenceDate: optional(date), recurring: flag, accountId: ref,
     incomeType: optional(oneOf("salary", "freelance", "third_party", "sale", "yield", "interest", "loan", "other")),
     tags: optional(list(text(40), 10)), voucher: detail,
+    habitId: ref, avoidable: flag, personalUse: optional(oneOf("essential", "commitment", "entertainment", "optional", "avoid", "watch")),
     reserved: optional(positive), reserveAccountId: ref, reservationOnly: flag, released: flag,
   }),
 };
+
+export const collectionCount = Object.keys(schemas).length;
 
 export function parseCommand(value: unknown): FinanceCommand {
   check(isObject(value) && Object.keys(value).length === 3 && uuid(value.requestId)
@@ -124,6 +156,105 @@ export function parseCommand(value: unknown): FinanceCommand {
 function unique(keys: Set<string>, key: string, message: string) {
   check(!keys.has(key), message);
   keys.add(key);
+}
+
+function validateHabits(data: FinanceData, now: string, newImpacts: Set<string>) {
+  if (!data.habits.length && !data.habitEvents.length && !data.movements.some(m => m.habitId)) return;
+  const today = buenosAiresDate(now);
+  const habits = new Map(data.habits.map(h => [h.id, h]));
+  const events = new Map(data.habitEvents.map(e => [e.id, e]));
+  const accounts = new Map(data.accounts.map(a => [a.id, a]));
+  const movements = new Map(data.movements.map(m => [m.id, m]));
+  const transfers = new Map(data.transfers.map(t => [t.id, t]));
+  const categories = new Set(data.categories.map(c => c.id));
+  const keys = new Set<string>();
+  const results = new Map<string, { from: string; to: string }[]>();
+  const cuts = new Map<string, number>();
+  for (const b of data.balances) cuts.set(b.accountId, Math.max(cuts.get(b.accountId) ?? -Infinity, Date.parse(b.at)));
+  const invalid = "El registro asociado no está disponible en tus finanzas.";
+  for (const habit of data.habits) {
+    check(!habit.references || habit.references.asOf <= today, "Revisá la fecha de las referencias.");
+    for (const id of habit.categoryIds ?? []) {
+      check(categories.has(id), invalid);
+      unique(keys, "category:" + habit.id + id, "La categoría ya está seleccionada.");
+    }
+    for (const limit of habit.limits ?? []) {
+      unique(keys, [habit.id, limit.metric, limit.window].join(":"), "Ya hay un límite para esa métrica y período.");
+      check(limit.metric !== "count" || !limit.value.includes("."), "La cantidad debe ser entera.");
+      check(new Set(limit.alerts).size === limit.alerts.length, "No repitas los umbrales de aviso.");
+    }
+  }
+  for (const m of data.movements) {
+    check(!m.habitId || habits.get(m.habitId)?.currency === m.currency, invalid);
+  }
+  for (const e of data.habitEvents) {
+    const habit = habits.get(e.habitId);
+    const account = e.accountId ? accounts.get(e.accountId) : undefined;
+    check(habit && (!e.accountId || account), invalid);
+    const instant = habitInstant(e);
+    check(e.date <= today && (instant === null || instant <= Date.parse(now)), "La operación no puede tener fecha futura.");
+    check(e.unit === "USDT" || signed(e.value), "Usá hasta dos decimales en pesos o dólares.");
+    check(!e.value.startsWith("-") || e.kind === "adjustment", "Revisá el signo del importe.");
+    check(/[1-9]/.test(e.value) || ["opening", "closing", "deposit", "withdrawal", "settlement"].includes(e.kind),
+      "El importe debe ser mayor que cero.");
+    check(Boolean(e.rate) === Boolean(e.rateSource) && (!e.rate || e.unit !== habit.currency),
+      "Para convertir el importe indicá la cotización y su fuente.");
+    check(!e.lossFrom || (e.kind === "manualLoss" && e.lossFrom <= e.date), "Revisá el período de la pérdida.");
+    if (e.sourceKey) unique(keys, "import:" + e.sourceKey, "Esta operación ya se importó.");
+    const settlement = e.settlement;
+    check(e.kind === "settlement" ? settlement && settlement.to === e.date && settlement.from <= settlement.to
+      && habit.currency === e.unit && !cents(e.value) : !settlement, "Revisá el período, la moneda y los datos de conciliación.");
+    if (!e.cancelled && !e.excluded && e.confirmed && (settlement || e.kind === "manualLoss")) {
+      const spans = results.get(habit.id) ?? [];
+      spans.push({ from: settlement?.from ?? e.lossFrom ?? e.date, to: e.date });
+      results.set(habit.id, spans);
+    }
+    if (e.parentId) {
+      const parent = events.get(e.parentId);
+      check(parent && parent !== e && !parent.parentId && parent.habitId === e.habitId && (e.cancelled || !parent.cancelled)
+        && (parent.kind === "allocated" || parent.kind === "wallet"), "Vinculá la etapa al destino original del mismo seguimiento.");
+    }
+    const linked = e.impact === "linked" || (e.impact === "held" && !!e.transferId);
+    check(!(e.movementId && e.transferId) && linked === Boolean(e.movementId || e.transferId),
+      "Elegí un solo vínculo y revisá su impacto sobre el saldo.");
+    if (e.movementId) {
+      const m = movements.get(e.movementId);
+      check(m, invalid);
+      check(e.cancelled || (!m.cancelled && m.amount && e.unit === m.currency && cents(e.value) === cents(m.amount)
+        && ["expense", "purchase", "adjustment", "installment"].includes(m.kind)),
+        "Revisá en Hábitos el vínculo con el gasto antes de anularlo o cambiar su importe.");
+      if (!e.cancelled) unique(keys, "movement:" + m.id, "El movimiento ya está vinculado.");
+    }
+    if (e.transferId) {
+      const transfer = transfers.get(e.transferId);
+      check(transfer, invalid);
+      if (!e.cancelled) {
+        const held = e.impact === "held";
+        const accountId = held ? transfer.toId : transfer.fromId;
+        check(!transfer.reversed && (!e.accountId || e.accountId === accountId) && accounts.get(accountId)?.currency === e.unit
+          && cents(e.value) === cents(held ? transfer.received : transfer.amount),
+          "Revisá en Hábitos el vínculo con la transferencia, su importe, cuenta y moneda.");
+        unique(keys, "transfer:" + transfer.id, "La transferencia ya está vinculada.");
+      }
+    }
+    if (!e.cancelled && (e.impact === "held" || e.impact === "debit")) {
+      check(account && account.currency === e.unit && e.confirmed && !e.parentId
+        && (e.kind === "wallet" || e.kind === "allocated") && cuts.has(account.id),
+        "Elegí una cuenta con saldo y confirmá la operación en su moneda.");
+      if (newImpacts.has(e.id)) {
+        check(!account.archived, "Reactivá la cuenta antes de usarla.");
+        if (e.impact === "held") check(!account.excluded && account.type !== "investment",
+          "Elegí una cuenta de uso cotidiano para separar el dinero.");
+        else check(instant !== null && instant > cuts.get(account.id)!,
+          "Para debitar, indicá una hora posterior al último saldo. Si ya se reflejó, marcá esa opción.");
+      }
+    }
+  }
+  for (const spans of results.values()) {
+    spans.sort((a, b) => a.from.localeCompare(b.from));
+    for (let i = 1; i < spans.length; i++) check(spans[i - 1]!.to < spans[i]!.from,
+      "Ya hay un resultado confirmado en ese período. Revisalo antes de reemplazarlo.");
+  }
 }
 
 function validateGraph(data: FinanceData, priorMovements: Map<string, Movement>, newPayments: Set<string>) {
@@ -308,6 +439,7 @@ export function applyChanges(data: FinanceData, changes: FinanceChanges, now: st
   const changed: ChangedRecord[] = [];
   const priorMovements = new Map<string, Movement>();
   const newPayments = new Set<string>();
+  const newImpacts = new Set<string>();
   const reversals = new Set<string>();
   const detached = new Map<string, FinanceData["balances"][number]>();
   for (const collection of Object.keys(schemas) as Collection[]) {
@@ -339,6 +471,14 @@ export function applyChanges(data: FinanceData, changes: FinanceChanges, now: st
         if (collection === "payments") reversals.add(row.id);
       }
       if (old && collection === "accounts") check("currency" in row && "currency" in old && row.currency === old.currency);
+      if (old && collection === "habits") check("currency" in row && "currency" in old && row.currency === old.currency,
+        "Para cambiar la moneda creá otro seguimiento.");
+      if (collection === "habitEvents") {
+        const previous = old as HabitEvent | undefined, event = row as HabitEvent;
+        check(!previous?.sourceKey || event.sourceKey === previous.sourceKey, "Conservá la referencia de importación.");
+        if (!previous || previous.cancelled || event.impact !== previous.impact || previous.accountId !== event.accountId
+          || previous.date !== event.date || previous.time !== event.time || previous.value !== event.value) newImpacts.add(event.id);
+      }
       if (collection === "movements") {
         const m = row as Movement, prior = old as Movement | undefined;
         if (prior) priorMovements.set(m.id, prior);
@@ -392,5 +532,6 @@ export function applyChanges(data: FinanceData, changes: FinanceChanges, now: st
     }
   }
   validateGraph(data, priorMovements, newPayments);
+  validateHabits(data, now, newImpacts);
   return changed;
 }

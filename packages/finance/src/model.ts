@@ -25,6 +25,9 @@ export type MovementKind = "income" | "expense" | "purchase" | "refund" | "state
   | "installment" | "loan" | "payoff" | "adjustment" | "control";
 export type Movement = RecordMeta & {
   kind: MovementKind;
+  habitId?: string;
+  avoidable?: boolean;
+  personalUse?: "essential" | "commitment" | "entertainment" | "optional" | "avoid" | "watch";
   label: string;
   currency: Currency;
   period: string;
@@ -108,7 +111,56 @@ export type Receipt = {
   gross: Money | null; date: string | null; type: string;
 };
 export type Quote = { type: "fx" | "ipc"; date: string; value: string; source: string };
+export type HabitLimit = {
+  metric: "allocated" | "deposits" | "loss" | "count";
+  window: "day" | "week" | "month" | "period";
+  value: string;
+  alerts: number[];
+};
+export type Habit = RecordMeta & {
+  label: string;
+  kind: "general" | "gaming";
+  currency: Currency;
+  categoryIds?: string[];
+  archived?: boolean;
+  limits?: HabitLimit[];
+  pauseUntil?: string;
+  noDeposits?: boolean;
+  repeatWarning?: boolean;
+  references?: { income?: Money; housing?: Money; rent?: Money; loan?: Money; goal?: Money; asOf: string };
+};
+export type HabitEvent = RecordMeta & {
+  habitId: string;
+  kind: "allocated" | "wallet" | "deposit" | "withdrawal" | "opening" | "closing" | "fee"
+    | "conversion" | "bonus" | "adjustment" | "manualLoss" | "kept" | "settlement";
+  date: string;
+  time?: string;
+  unit: Currency | "USDT";
+  value: string;
+  rate?: string;
+  rateSource?: string;
+  accountId?: string;
+  wallet?: string;
+  platform?: string;
+  voucher?: string;
+  notes?: string;
+  group?: string;
+  movementId?: string;
+  transferId?: string;
+  parentId?: string;
+  confirmed: boolean;
+  excluded?: boolean;
+  cancelled?: boolean;
+  impact: "pending" | "reflected" | "debit" | "held" | "linked" | "none";
+  sourceKey?: string;
+  lossFrom?: string;
+  settlement?: {
+    opening: string; deposits: string; withdrawals: string; closing: string;
+    fees?: string; bonuses?: string; adjustments?: string; from: string; to: string;
+  };
+};
 export type FinanceRecords = {
+  habits: Habit[]; habitEvents: HabitEvent[];
   accounts: Account[]; balances: Balance[]; movements: Movement[]; payments: Payment[];
   transfers: Transfer[]; cards: Card[]; categories: Category[]; loans: Loan[]; budgets: Budget[];
   rates: Rate[]; settings: Settings[]; rules: Rule[]; scenarios: Scenario[];
@@ -120,7 +172,7 @@ export type FinanceData = FinanceRecords & {
 
 export function emptyFinance(): FinanceData {
   return {
-    revision: 0, accounts: [], balances: [], movements: [], payments: [], transfers: [],
+    revision: 0, habits: [], habitEvents: [], accounts: [], balances: [], movements: [], payments: [], transfers: [],
     cards: [], categories: [], loans: [], budgets: [], rates: [], settings: [], rules: [],
     scenarios: [], receipts: [], quotes: [],
   };

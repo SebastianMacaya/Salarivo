@@ -95,8 +95,9 @@ function AccountRow({ workspace: { open, summary, navigate }, account, cuts, cur
       {investment.liquidity && investment.liquidity !== 'excluded' && <span>{liquidityLabels[investment.liquidity]}</span>}
       {investment.maturity && <span>Vence {dateLabel(investment.maturity)}</span>}
     </div>}
+    {!archived && current.habitHeld !== '0.00' && <button className={styles.listButton} onClick={()=>navigate('habits')}>Separado por hábitos {amount(current.habitHeld)}</button>}
     {!archived && current.reserved !== '0.00' && <div className={styles.line}>Reservado{amount(current.reserved)}</div>}
-    {current.included && current.available !== null && (current.reserved !== '0.00' || investment) &&
+    {current.included && current.available !== null && (current.reserved !== '0.00' || current.habitHeld !== '0.00' || investment) &&
       <div className={styles.line}>Disponible en esta cuenta<strong>{amount(current.available)}</strong></div>}
     <div className={styles.line}>
       <small>{current.at ? 'Actualizado el ' + timestampLabel(current.at) : 'Falta el saldo inicial'}</small>

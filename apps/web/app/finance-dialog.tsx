@@ -3,6 +3,8 @@ import { addMonths, type Currency, type FinanceChanges, type Movement } from '@s
 import { ResponsiveDialog } from './responsive-dialog';
 import { periodLabel } from './format';
 import { EntryForm, type DialogBody } from './finance-entry';
+import { HabitForm, habitTitle } from './finance-habit-forms';
+import { MarkForm } from './finance-habit-mark';
 import { PaymentForm } from './finance-payment';
 import { ReserveForm } from './finance-commitments';
 import { AssetForm } from './finance-accounts-form';
@@ -14,6 +16,8 @@ import styles from './finance.module.css';
 
 function heading(editor: Editor) {
   switch (editor.type) {
+    case 'habit': case 'habitEvent': case 'reconcile': return habitTitle(editor);
+    case 'mark': return 'Marca personal';
     case 'entry': return editor.pending ? 'Agregar pago pendiente' : editor.item ? 'Editar · ' + kinds[editor.kind] :
       editor.kind === 'expense' ? 'Agregar gasto' : editor.kind === 'income' ? 'Agregar ingreso' : kinds[editor.kind];
     case 'reserve': return editor.item?.reserved && !editor.item.released ? 'Editar reserva' : 'Reservar dinero';
@@ -37,7 +41,7 @@ export function FinanceDialog({ editor, problem, close, ...workspace }: Workspac
 }) {
   const { busy, save } = workspace;
   const [error, setError] = useState('');
-  const form: DialogBody = (build, fields, label, message) => <form className="stack-form" autoComplete="off" onSubmit={e => {
+  const form: DialogBody = (build, fields, label, message) => <form className="stack-form" autoComplete="off" onChange={() => { if (error) setError(''); }} onSubmit={e => {
     e.preventDefault();
     if (busy) return;
     setError('');
@@ -61,6 +65,9 @@ export function FinanceDialog({ editor, problem, close, ...workspace }: Workspac
         <button type="button" className="icon-button" aria-label="Cerrar" onClick={close} disabled={busy}>×</button>
       </div>
       {editor.type === 'entry' ? <EntryForm workspace={workspace} editor={editor} form={form} /> :
+        editor.type === 'habit' || editor.type === 'habitEvent' || editor.type === 'reconcile' ?
+          <HabitForm workspace={workspace} editor={editor} form={form} /> :
+        editor.type === 'mark' ? <MarkForm workspace={workspace} items={editor.items} form={form} /> :
         editor.type === 'payment' ? <PaymentForm workspace={workspace} editor={editor} form={form} /> :
         editor.type === 'reserve' ? <ReserveForm workspace={workspace} editor={editor} form={form} /> :
         editor.type === 'account' || editor.type === 'balance' || editor.type === 'transfer' || editor.type === 'card' || editor.type === 'loan' ?

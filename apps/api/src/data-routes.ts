@@ -363,7 +363,8 @@ const exportSections = [
   ["finances", `SELECT collection, revision, current_version AS "currentVersion",
       created_at AS "createdAt", updated_at AS "updatedAt",
       payload - ARRAY['accountId','reserveAccountId','cardId','fromId','toId','loanId','movementId','groupId',
-        'planId','categoryId','budgetId','parentId','paymentId','sourceId','evidence','splits'] AS details,
+        'planId','categoryId','budgetId','parentId','paymentId','sourceId','evidence','splits',
+        'habitId','categoryIds','transferId','sourceKey'] AS details,
       (SELECT jsonb_agg(part - 'categoryId') FROM jsonb_array_elements(payload->'splits') part) AS splits
       FROM finance_records WHERE user_id = $1 ORDER BY revision, id`],
   ["privacyRequests", `SELECT operation_type AS "type", status,

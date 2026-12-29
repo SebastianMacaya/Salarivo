@@ -145,6 +145,22 @@ Una vez guardado el primer registro financiero, seguí con los formularios y el 
 - **Si cambia el sueldo**, en **Ajustes → Sueldo y alquiler** podés simular aumentos sobre una base fija o acumulados sobre el resultado anterior. Elegí una base manual o el neto de un recibo. Aplicá la estimación al ingreso previsto y actualizalo al cobrar.
 - **Al cerrar el período**, compará los saldos con el banco, registrá nuevos cortes y revisá la proyección con los datos actualizados.
 
+## 14. Seguir hábitos de consumo
+
+Elegí **Análisis → Hábitos → Nuevo hábito**. En gastos personales podés seleccionar categorías propias. Para incluir un gasto individual usá **Movimientos → Podría haber evitado este gasto**. **Marca personal** permite indicar cómo lo considerás y **Marcar selección** funciona con varios gastos. La clasificación financiera original queda intacta. Nunca se crea una regla para el comercio a partir de una marca.
+
+El resumen muestra **Gastos que quiero controlar** cuando hay seguimientos activos o gastos marcados. Si el cobro divide las transferencias del mes en curso, el resumen de juego muestra el mes calendario completo y el acumulado desde el cobro por separado. Podés tocar cada uno para ver su detalle. En **Hábitos → Gastos evitables** podés elegir moneda, fechas, categoría y movimiento. El ahorro hipotético considera solo consumos confirmados que cumplen los criterios y pérdidas comprobadas. Las referencias informadas se usan para comparar, sin generar cobros. La equivalencia diaria usa una base de treinta días.
+
+### Transferencias, depósitos y resultados
+
+1. Al elegir un seguimiento de **Casino y apuestas**, diferenciá lo destinado, la billetera, las conversiones y el depósito efectivo. Vinculá cada etapa al mismo origen para que cuente una vez. Si ya registraste la transferencia entre cuentas, vinculala al cargar la operación. Una transferencia a una billetera propia no demuestra una pérdida.
+2. Para incorporar varias transferencias usá **Importar operaciones** o **Más opciones → Cargar lista**. Pegá una por línea con fecha, hora argentina con segundos e importe. Revisá posibles coincidencias antes de confirmar. El mismo importe a distintas horas puede corresponder a operaciones diferentes. Repetir una lista ya confirmada no vuelve a cargarla.
+3. Si desconocés de qué cuenta salió el dinero o cuándo se actualizó su saldo, dejá el impacto pendiente. En el detalle podés seleccionar operaciones y conciliarlas juntas. Un débito requiere cuenta, saldo previo y hora. Si el banco ya lo refleja, indicá esa opción. Si el dinero sigue en una cuenta propia podés separarlo del disponible sin declararlo perdido.
+4. **Confirmar resultado** permite informar saldo inicial, depósitos efectivos, retiros y saldo final. Ingresá cero solo cuando corresponda. El resultado neto es retiros más saldo final menos saldo inicial y depósitos efectivos. Las comisiones, bonificaciones y ajustes se detallan aparte para evitar volver a descontarlos. Para convertir otra moneda necesitás cotización y fuente. Una pérdida manual comprobada puede reemplazarse por una conciliación del intervalo con confirmación expresa.
+5. **Configurar límites** permite elegir frecuencia, umbrales y un límite incluso de cero. Una pausa y los avisos son recordatorios dentro de la aplicación. Salarivo no bloquea ni realiza operaciones externas.
+
+En el seguimiento de juego hay enlaces de orientación y autoexclusión. Se ofrecen recursos oficiales de [Sedronar](https://www.argentina.gob.ar/noticias/la-linea-141-de-la-sedronar-recibio-mas-de-23-mil-llamados-en-lo-que-va-del-2026), [Provincia de Buenos Aires](https://loteria.gba.gob.ar/juego-compulsivo) y [Ciudad de Buenos Aires](https://juegosegurolegal.gob.ar/). Verificá el alcance de cada programa en la jurisdicción correspondiente.
+
 ### Privacidad y límites de guardado
 
 Los registros, categorías, reglas e historial pertenecen a tu cuenta. El ojo oculta importes en pantalla. Para editar, importar o exportar, activá **Mostrar importes**. Evitá escribir números completos de tarjeta, claves o códigos de seguridad. Guardá las descargas CSV y JSON en un lugar protegido porque se descargan sin cifrar.

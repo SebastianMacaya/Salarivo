@@ -8,6 +8,8 @@ import { FinanceSettings } from './finance-settings';
 import { type Editor, type Filters, type Panel, type Workspace } from './finance-controls';
 import { FinanceDialog } from './finance-dialog';
 import { Movements } from './finance-ledger';
+import { Habits } from './finance-habits';
+import { HabitImport } from './finance-habit-import';
 import { Home, QuickActions } from './finance-home';
 import { Analysis } from './finance-analysis';
 import { Commitments } from './finance-commitments';
@@ -19,7 +21,7 @@ import styles from './finance.module.css';
 const FinanceImport = lazy(() => import('./finance-import').then(m => ({ default: m.FinanceImport })));
 const panels: Record<Panel, string> = {
   summary: 'Resumen', movements: 'Movimientos', accounts: 'Cuentas', cards: 'Tarjetas',
-  loans: 'Préstamos', commitments: 'Compromisos', analysis: 'Análisis', plan: 'Proyecciones', categories: 'Categorías', import: 'Importar', settings: 'Ajustes',
+  loans: 'Préstamos', commitments: 'Compromisos', analysis: 'Análisis', plan: 'Proyecciones', habits: 'Hábitos', habitImport: 'Cargar lista', categories: 'Categorías', import: 'Importar', settings: 'Ajustes',
 };
 const sections = [
   ['summary', 'Hoy', 'M3 10 12 3l9 7v11h-7v-7h-4v7H3Z'],
@@ -29,7 +31,7 @@ const sections = [
   ['analysis', 'Análisis', 'M3 21h18M6 17v-5m6 5V4m6 13V9'],
 ] as const;
 const payments: Panel[] = ['commitments','cards','loans'];
-const insights: Panel[] = ['analysis','plan'];
+const insights: Panel[] = ['analysis','habits','plan'];
 const currentPeriod = (data: FinanceData) => financialPeriod(buenosAiresDate(), data.settings);
 type Props = {
   ownerId: string;
@@ -49,7 +51,10 @@ export default function Finance(props: Props) {
   useEffect(() => {
     const controller = new AbortController();
     api<FinanceData>('/finance', { signal: controller.signal }).then(result => {
-      if (!controller.signal.aborted) setData(result);
+      if (!controller.signal.aborted) {
+        if (!Array.isArray(result.habits) || !Array.isArray(result.habitEvents)) { setFailed(true); return; }
+        setData(result);
+      }
     }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
   }, [api, attempt]);
@@ -96,6 +101,9 @@ function Board({ data, api, onBusyChange, onUploadReceipt, setData, refresh }: P
         const updated = currentPeriod(next);
         setPeriod(selected => selected === summary.livePeriod ? updated : selected);
       }
+      if (editor?.type === 'habit' && !editor.habit && changes.habits?.[0]) {
+        navigate('habits',{habitId:changes.habits[0].id});
+      }
       setEditor(undefined);
       const created = changes.movements?.[0];
       const reversible = editor?.type === 'entry' && !editor.item && created && changes.movements?.length === 1
@@ -124,7 +132,7 @@ function Board({ data, api, onBusyChange, onUploadReceipt, setData, refresh }: P
 
   function changePeriod(value: string) {
     if (!/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(value)) return;
-    setPeriod(value); setFilters({}); setSaved('');
+    setPeriod(value); if (panel !== 'habits') setFilters({}); setSaved('');
   }
   function navigate(next: Panel, nextFilters: Filters = {}, nextPeriod = period) {
     if (next === 'import') setImportStarted(true);
@@ -138,7 +146,7 @@ function Board({ data, api, onBusyChange, onUploadReceipt, setData, refresh }: P
     if (busy || stale) return;
     if (!hidden) { setEditor(entry); setAlert(''); setSaved(''); }
   }
-  const group = payments.includes(panel) ? payments : insights.includes(panel) ? insights : undefined;
+  const group = panel === 'habitImport' ? insights : payments.includes(panel) ? payments : insights.includes(panel) ? insights : undefined;
   const timed = !['summary', 'accounts', 'commitments', 'categories'].includes(panel) && !(panel === 'movements' && filters.allPeriods);
   const workspace: Workspace = { data, summary, period, save, busy, open, navigate };
   const controls = { data, period, save, busy: busy || stale };
@@ -172,7 +180,7 @@ function Board({ data, api, onBusyChange, onUploadReceipt, setData, refresh }: P
       </label>
     </nav>
     {group && <div role="group" aria-label="Vistas" className={ui.tabs}>{group.map(key =>
-      <button key={key} aria-pressed={key === panel} onClick={() => navigate(key,filters.currency ? {currency:filters.currency} : {})}>{key === 'commitments' ? 'Todo' : key === 'plan' ? 'Proyecciones y presupuestos' : panels[key]}</button>)}</div>}
+      <button key={key} aria-pressed={key === panel} onClick={() => navigate(key,filters.currency ? {currency:filters.currency} : {})}>{key === 'commitments' ? 'Todo' : key === 'plan' ? 'Proyecciones' : panels[key]}</button>)}</div>}
     {timed && period !== summary.livePeriod && <button className="text-button" onClick={() => changePeriod(summary.livePeriod)}>Volver a {periodLabel(summary.livePeriod)}</button>}
     {hidden && <div className="message warning" role="status">Los importes están ocultos. Para editar, importar o exportar, activá “Mostrar importes”.</div>}
     {problem && !editor && problem}
@@ -186,12 +194,14 @@ function Board({ data, api, onBusyChange, onUploadReceipt, setData, refresh }: P
       {panel === 'accounts' && <Accounts {...workspace} focusId={filters.accountId} key={filters.accountId} />}
       {panel === 'cards' && <Cards {...workspace} />}
       {panel === 'loans' && <Loans {...workspace} />}
+      {panel === 'habits' && <Habits {...workspace} filters={filters} key={filters.habitId} />}
+      {panel === 'habitImport' && !hidden && <HabitImport {...workspace} filters={filters} />}
       {panel === 'plan' && <Planning {...workspace} key={period} filters={filters} />}
       {panel === 'categories' && <Categories {...workspace} />}
       {importStarted && <div hidden={panel !== 'import'}><Suspense fallback={<p role="status">Cargando importador…</p>}><FinanceImport {...controls} /></Suspense></div>}
       {panel === 'settings' && !hidden && <FinanceSettings {...controls} api={api} />}
     </fieldset>
-    {editor && !hidden && <FinanceDialog {...workspace} editor={editor} problem={problem} close={() => {
+    {editor && !hidden && <FinanceDialog key={editor.type} {...workspace} editor={editor} problem={problem} close={() => {
       setEditor(undefined); if (!stale) setAlert('');
     }} />}
   </div>;

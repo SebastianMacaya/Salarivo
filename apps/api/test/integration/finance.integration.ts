@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { cents, decimal, financeSummary, loanStatus, suggestCategory, type FinanceData, type Movement } from "@salarivo/finance";
+import { cents, decimal, financeSummary, habitReport, loanStatus, suggestCategory, type FinanceData, type Movement } from "@salarivo/finance";
 import { Pool } from "pg";
 import type { LightMyRequestResponse } from "fastify";
 
@@ -60,6 +60,39 @@ test("personal finances are private, versioned, transactional and scoped to the 
       };
     }
     const owner = await createAccount(), other = await createAccount();
+    await t.test("habit imports, references and history are private, repeatable and isolated by owner", async () => {
+      const a = await createAccount(), b = await createAccount();
+      const habit = { id: randomUUID(), kind: "gaming", label: "Seguimiento sintético", currency: "ARS" } as const;
+      const accountId = randomUUID(), requestId = randomUUID();
+      const event = { id: randomUUID(), habitId: habit.id, kind: "wallet", value: "7.45", unit: "ARS",
+        date: "2021-05-10", confirmed: true, impact: "pending", sourceKey: "source_test_1" };
+      const changes = {
+        accounts: [{ id: accountId, currency: "ARS", label: "Cuenta sintética" }],
+        balances: [{ id: randomUUID(), accountId, amount: "88.12", at }],
+        habits: [habit], habitEvents: [event],
+      };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const data = read(await a.post(0, changes, requestId));
+        assert.equal(data.habitEvents.length, 1);
+        assert.equal(financeSummary(data, period, { asOf }).ARS.available, "88.12");
+        const report = habitReport(data, habit, "2021-05-01", "2021-05-31", asOf);
+        assert.equal(report.allocated, "7.45");
+        assert.equal(report.loss, null);
+      }
+      read(await a.post(1, { habitEvents: [{ ...event, id: randomUUID() }] }), 400);
+      read(await b.post(0, { habitEvents: [event] }), 400);
+      read(await b.post(0, { habits: [habit], habitEvents: [{ ...event, accountId }] }), 400);
+      read(await b.post(0, { movements: [row({ habitId: habit.id })] }), 400);
+      assert.deepEqual(read(await b.get(url + "/history/" + event.id)), []);
+      const own = read(await b.post(0, { habits: [habit], habitEvents: [{ ...event, value: "1.00" }] }));
+      assert.equal(own.habitEvents[0]!.value, "1.00");
+      read(await a.post(1, { habitEvents: [{ ...event, accountId, impact: "reflected" }] }));
+      const current = read(await a.get());
+      assert.equal(financeSummary(current, period, { asOf }).ARS.available, "88.12");
+      assert.equal(current.habitEvents[0]!.value, "7.45");
+      assert.equal((await a.get(url + "/history/" + event.id)).json().data.length, 2);
+      assert.equal((await b.get(url + "/history/" + event.id)).json().data.length, 1);
+    });
     await t.test("a single bounded history import is atomic and cannot be repeated over existing records", async () => {
       const fresh = await createAccount();
       const movements = Array.from({ length: 301 }, () => row({ excluded: true }));

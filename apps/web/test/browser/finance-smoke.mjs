@@ -257,6 +257,9 @@ try {
   }
   if (!process.env.SALARIVO_ONLY_IMPORT && !process.env.SALARIVO_ONLY_SETTINGS) {
     const tools = {browser,visit,verifyWrites,click,input,change,submit,panel,layout,page,dialog,render,sample};
+    if (!scenario || scenario === 'habit-forms') await (await import('./finance-habit-forms-browser.mjs')).habitFormScenarios(tools);
+    if (!scenario || scenario === 'habits') await (await import('./finance-habits-browser.mjs')).habitScenarios(tools);
+    if (!scenario || scenario === 'habit-import') await (await import('./finance-habit-import-browser.mjs')).habitImportScenarios(tools);
     if (!scenario || scenario === 'overview') await (await import('./finance-overview-browser.mjs')).overviewScenarios(tools);
     if (!scenario || scenario === 'daily') await (await import('./finance-daily-browser.mjs')).dailyScenarios(tools);
     if (!scenario || scenario === 'assets') await (await import('./finance-assets-browser.mjs')).assetScenarios(tools);

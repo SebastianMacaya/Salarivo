@@ -24,7 +24,7 @@
   display: grid; align-content: start; gap: 14px; grid-template-columns: minmax(0,1fr);
 }
 .dashboard { align-items: start; gap: 18px; }
-.secondary { display: grid; gap: 16px; grid-template-columns: minmax(0,1fr); align-items: start; }
+.secondary, .side { display: grid; gap: 16px; grid-template-columns: minmax(0,1fr); align-items: start; }
 .intro { padding: clamp(20px,5vw,42px); max-width: 660px; margin-inline: auto; }
 .intro h2 { font: 500 clamp(26px,5vw,38px)/1.1 Georgia, serif; }
 .intro p { color: var(--muted); }
@@ -63,7 +63,7 @@
 .notice button:last-child { flex: none; }
 @media (min-width: 850px) {
   .dashboard { grid-template-columns: minmax(0,1.12fr) minmax(0,1fr); }
-  .secondary { grid-column: 2; grid-row: 1 / span 2; }
+  .side { grid-column: 2; grid-row: 1 / span 2; }
 }
 @media (max-width: 1023px) {
   .navigation { padding: 0; border: 0; }

@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import type { HabitEditor } from './finance-habit-forms';
 import type { Balance } from '@salarivo/finance';
 import { cents, type Account, type Budget, type Card, type Category, type Currency, type FinanceChanges, type FinanceData, type financeSummary, type Loan, type Movement, type MovementKind, type Payment, type Transfer } from '@salarivo/finance';
 import { buenosAiresDateTimeIso } from './format';
@@ -8,8 +9,9 @@ import styles from './finance.module.css';
 
 export type Summary = ReturnType<typeof financeSummary>;
 export type Item = Summary['items'][number];
-export type Panel = 'summary' | 'movements' | 'accounts' | 'commitments' | 'cards' | 'loans' | 'analysis' | 'plan' | 'categories' | 'import' | 'settings';
-export type Editor =
+export type Panel = 'summary' | 'movements' | 'accounts' | 'commitments' | 'cards' | 'loans' | 'analysis' | 'plan' | 'habits' | 'habitImport' | 'categories' | 'import' | 'settings';
+export type Editor = HabitEditor
+  | { type: 'mark'; items: Movement[] }
   | { type: 'entry'; item?: Movement; kind: MovementKind; cardId?: string; loanId?: string; currency?: Currency; accountId?: string; pending?: boolean }
   | { type: 'reserve'; item?: Movement; accountId?: string }
   | { type: 'payment'; items: Item[]; payment?: Payment }
@@ -26,7 +28,7 @@ export type Editor =
   | { type: 'next' };
 export type Filters = {
   currency?: Currency; categoryId?: string; cardId?: string; status?: string; kind?: MovementKind; ids?: string[];
-  accountId?: string; review?: boolean; allPeriods?: boolean; cash?: boolean;
+  accountId?: string; review?: boolean; allPeriods?: boolean; habitId?: string; habitCalendar?: boolean; cash?: boolean;
 };
 export type Workspace = {
   data: FinanceData;

@@ -3,6 +3,7 @@ import { buenosAiresDate, cents, decimal, nextPayday, type Currency } from '@sal
 import { dateLabel, periodLabel, timestampLabel } from './format';
 import { MoneyValue, SensitiveValue, usePrivacyMode } from './privacy-mode';
 import { type Item, type Workspace } from './finance-controls';
+import { HabitHighlights } from './finance-habit-highlights';
 import { CurrencyChoice, needsCategory } from './finance-ledger';
 import styles from './finance.module.css';
 import ui from './finance-home.module.css';
@@ -30,6 +31,7 @@ export function QuickActions({ data, open, navigate }: Workspace) {
       {data.cards.some(c => !c.archived) && <button onClick={() => open({ type: 'entry', kind: 'purchase' })}>Compra con tarjeta</button>}
       <button onClick={() => open({ type: 'budget' })}>Crear presupuesto</button>
       <button onClick={() => navigate('import')}>Importar resumen</button>
+      <button onClick={() => navigate('habits')}>Hábitos de consumo</button>
       <button onClick={() => navigate('categories')}>Categorías y reglas</button>
       <button onClick={() => navigate('settings')}>Ajustes y exportación</button>
     </div>}
@@ -62,6 +64,9 @@ function Breakdown({ currency, summary, data, navigate }: Workspace & { currency
           <small>{a.at ? 'Saldo al ' + timestampLabel(a.at) : 'Falta cargar el saldo'}</small></span>
         {a.liquid === null ? 'Sin saldo informado' : amount(a.liquid)}
       </button>)}
+    {totals.habitHeld !== '0.00' && <button className={styles.listButton} onClick={()=>navigate('habits')}>
+      Ya separado por hábitos {amount(totals.habitHeld)}
+    </button>}
     <div className={styles.line}>Total líquido {amount(totals.liquid)}</div>
     {totals.invested !== '0.00' && <div className={styles.line}>Inversiones en total {amount(totals.invested)}</div>}
     <small>De las inversiones solo se suma lo que podés retirar ahora y decidiste incluir.</small>
@@ -194,12 +199,15 @@ export function Home(workspace: Workspace) {
       {!hidden && <QuickActions {...workspace} />}
       {!hidden && !data.accounts.some(a => !a.archived && a.currency === currency) && <button className="button primary" onClick={() => open({type:'account'})}>Agregar cuenta</button>}
     </div>
-    <div className={ui.secondary}><Upcoming {...workspace} /><Attention {...workspace} /></div>
+    <div className={ui.side}><Upcoming {...workspace} /><Attention {...workspace} /></div>
+    <div className={ui.secondary}>
+    {!hidden && <HabitHighlights {...workspace} currency={currency} />}
     <section className="panel">
       <div className={styles.line}><h2>Tu período</h2><small>{periodLabel(period)}</small></div>
       <button className={styles.listButton} onClick={() => navigate('analysis', {currency})}>Consumos confirmados <MoneyValue value={totals.categories.length ? totals.consumption : null} currency={currency} /></button>
       <button className={styles.listButton} onClick={() => navigate('movements', {currency,kind:'income'})}>Por cobrar <MoneyValue currency={currency} value={totals.expected} /></button>
       <button className="text-button" onClick={() => navigate('plan', {currency})}>Ver próximos meses →</button>
     </section>
+    </div>
   </div>;
 }

@@ -41,7 +41,32 @@ Cada lado de una transferencia propia se evalúa contra su propio corte. La comi
 
 Las estadísticas separan desembolsos de préstamos y reintegros de los ingresos ganados. Los intereses y rendimientos acreditados forman parte de esos ingresos. El efectivo reintegrado reduce el gasto al cobrarse.
 
+### Hábitos, movimientos y disponible
+
+La [migración 035](../../packages/database/migrations/035_finance_habits.sql) admite `habits` y `habitEvents` en el mismo libro versionado. El seguimiento es optativo. La persona elige sus categorías y puede aplicar una clasificación personal a uno o varios movimientos. Una excepción individual (`avoidable: false`) tiene prioridad sobre la selección de la categoría. La marca conserva las categorías financieras y las reglas del comercio. Para gastos divididos, el [motor de hábitos](../../packages/finance/src/habits.ts) toma la parte de cada categoría seleccionada. El informe conjunto reúne las categorías elegidas para contar cada parte una sola vez.
+
+Las operaciones distinguen la fecha local, la hora opcional, el importe, la unidad, el estado de confirmación y el tratamiento del saldo. Una operación confirmada puede seguir pendiente de conciliación bancaria. El dinero destinado incluye el envío original y los depósitos directos. Una etapa posterior vinculada por `parentId` al envío original del mismo hábito conserva su detalle y queda fuera de ese acumulado. El identificador de grupo sirve para revisión. La conversión a la moneda del hábito exige una cotización explícita con fuente. Se conservan hasta ocho decimales de USDT y doce de cotización con aritmética entera hasta redondear a centavos. Una tasa faltante deja pendiente la conversión. Las cuentas bancarias y los presupuestos siguen expresados en ARS y USD.
+
+| Tratamiento | Efecto en el libro |
+| --- | --- |
+| Pendiente, ya reflejado o sin impacto | Conserva los saldos. La persona puede revisar las operaciones pendientes. |
+| Vínculo con un movimiento o transferencia | Mantiene los efectos del registro de origen. La API exige un vínculo único, vigente, del titular y por el mismo importe y moneda. El movimiento vinculado queda fuera de la suma independiente de gastos evitables. |
+| Débito | Requiere un envío confirmado con cuenta propia, misma moneda y hora posterior al último corte. El motor lo aplica una vez hasta que un nuevo corte lo absorbe. |
+| Dinero separado | Mantiene el activo y reduce la liquidez de la cuenta elegida mientras se mantenga esa decisión. Al vincular una transferencia propia se usa la cuenta de destino y el importe recibido. |
+
+La exclusión de indicadores y el impacto de caja se editan por separado. Los resultados en plataforma y las conversiones carecen de efecto directo sobre las cuentas. El usuario debe revisar la separación de fondos al cambiar su destino o actualizar su situación.
+
+### Resultados, referencias y límites
+
+El resultado neto es **retiros efectivos + saldo final − saldo inicial − depósitos efectivos**. Una pérdida se presenta con signo negativo. El cálculo con operaciones individuales requiere saldos comparables, depósitos y retiros explícitos, incluso si los retiros fueron cero. Las comisiones, bonificaciones y ajustes se detallan por separado cuando ya están incluidos en los saldos. La persona puede confirmar los cuatro importes en la moneda del hábito para un intervalo inclusivo o declarar una pérdida comprobada. La API rechaza intervalos confirmados superpuestos en un mismo hábito. Para reemplazar una pérdida manual se anula el registro anterior en la misma revisión y se conserva el historial. El resultado confirmado prevalece sobre el cálculo por operaciones. Los totales conciliados de depósitos y retiros sustituyen a los detalles de su intervalo. El motor toma intervalos completos y evita prorratear un resultado entre fechas sin evidencia.
+
+Los ingresos del período se calculan con los cobros registrados y vigentes, sin desembolsos de préstamos. Una referencia manual fechada puede aportar el último ingreso informado sin crear un cobro. Los días equivalentes usan una base de 30 días corridos. Las demás equivalencias requieren referencias personales positivas. El escenario de ahorro hipotético toma las pérdidas confirmadas, los consumos de tarjeta confirmados sin conciliación pendiente y la parte pagada de los gastos en efectivo y reservas. Una transferencia entre cuentas propias queda fuera de ese escenario.
+
+Los límites se evalúan al día de consulta, por día local, semana de lunes a domingo, mes o período presupuestario configurado. Cada combinación de métrica y ventana admite un límite, incluido cero. Los avisos usan los umbrales elegidos del 50, 80 y 100 por ciento y el exceso estricto. La comparación con cero omite porcentajes indefinidos. Las pausas, los avisos y los objetivos de cuidado son informativos. Salarivo carece de acceso para bloquear operaciones externas.
+
 ## Importación y operación
+
+La [revisión privada de transferencias](../../apps/web/app/finance-habit-review.ts) admite hasta 250 filas y 24 000 caracteres por tanda. La web prepara las filas en memoria y calcula una huella determinística de la billetera normalizada, la fecha, la hora, el importe y la moneda. Las coincidencias requieren revisión antes del guardado. La API conserva la clave de origen aunque se corrija o anule una operación. El índice único se limita a las versiones vigentes de cada titular. El historial y las huellas se tratan como información privada.
 
 El navegador lee un archivo de hasta 10 MiB por vez. El lector de XLSX limita el tamaño expandido y omite fórmulas. El lector de PDF admite hasta 32 páginas de texto digital, con dos formatos de columnas Visa y una detección genérica que requiere revisión. El formato antiguo reconstruye la fecha a partir del último año y mes impresos y separa las columnas facturadas del precio de referencia. Los controles por plástico se suman por moneda. El formato moderno distingue los pagos y créditos anteriores del bloque de consumos. Los documentos escaneados sin texto requieren otra fuente. El archivo y su texto completo permanecen en el dispositivo.
 

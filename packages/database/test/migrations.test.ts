@@ -23,11 +23,11 @@ test("production database URLs require full certificate and hostname verificatio
 
 test("migration history detects edits and only returns unapplied files", async () => {
   const migrations = await loadMigrations();
-  assert.equal(migrations.length, 34);
-  assert.deepEqual(migrations.map(({ version }) => version), Array.from({ length: 34 }, (_, index) => index + 1));
+  assert.equal(migrations.length, 35);
+  assert.deepEqual(migrations.map(({ version }) => version), Array.from({ length: 35 }, (_, index) => index + 1));
   assert.deepEqual(
     migrations.at(-1) && { version: migrations.at(-1)!.version, name: migrations.at(-1)!.name },
-    { version: 34, name: "personal_finance" },
+    { version: 35, name: "finance_habits" },
   );
   const migration = migrations[0];
   assert.ok(migration);
