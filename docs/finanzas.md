@@ -30,6 +30,14 @@ Probá con `2500 merienda MP` o `dos mil quinientos merienda efectivo`. Se acept
 
 Telegram recibe lo que escribís. Evitá enviar datos bancarios, recibos o claves. **Desconectar bot** corta el acceso al libro y mantiene los movimientos confirmados. El historial del chat se gestiona en Telegram.
 
+#### Tu número y las fotos de tickets
+
+Para proteger también las cargas de texto, escribí `/verificar` en el chat y tocá **Verificar mi número**. Compartí tu propio contacto. Al activar esta protección se te pedirá volver a verificar cada 30 días. Si cambiaste de número, revisá la conexión desde Salarivo antes de volver a vincular.
+
+Para leer tickets, en **Gastos por Telegram** elegí **Configurar fotos**, ingresá el token del bot vinculado y tocá **Activar fotos**. Completá `/verificar` en el chat dentro de los diez minutos. Se necesita el token cifrado para descargar la foto desde Telegram y responder al chat. **Desactivar fotos** lo elimina y conserva la verificación de teléfono.
+
+Enviá una foto clara por vez, como foto de Telegram, con el total visible. Agregá `merienda MP` o simplemente `MP` en el pie. Si omitís la cuenta se usa tu predeterminada cuando corresponde. Revisá el importe, la moneda y el detalle antes de tocar **Guardar**. La fecha corresponde al envío. Si hay varios totales distintos o resulta ilegible, escribí el gasto. La foto se descarta en Salarivo y el chat se administra en Telegram.
+
 ## 2. Registrar un gasto
 
 1. Tocá **+ Gasto** y escribí el importe. Podés usar coma para los centavos. La descripción es opcional.

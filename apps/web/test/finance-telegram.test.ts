@@ -13,6 +13,20 @@ test('Telegram conserva solo los datos de vinculación aplicables al estado actu
   assert.deepEqual(telegramState({ status: 'disconnected', username, link }), { status: 'disconnected' });
 });
 
+test('Telegram expone solo el estado de las fotos y del teléfono del chat vinculado', () => {
+  const connected = { status: 'connected', username };
+  for (const fields of [{ phone: 'unset' }, { photos: false, phone: 'verified' },
+    { phone: 'required', activationPending: true }, { photos: true, activationPending: false, phone: 'verified' }]) {
+    assert.deepEqual(telegramState({ ...connected, ...fields, link, token: 'qa', contact: 'omitido' }),
+      { ...connected, ...fields });
+  }
+  for (const fields of [{ phone: 'incorrecto' }, { photos: 'false' }, { activationPending: 1 }]) {
+    assert.throws(() => telegramState({ ...connected, ...fields }));
+  }
+  assert.deepEqual(telegramState({ status: 'pending', username, photos: true, phone: 'verified' }),
+    { status: 'pending', username });
+});
+
 test('Telegram rechaza invitaciones de otro bot, destinos externos y parámetros inesperados', () => {
   for (const invalid of [link.replace('t.me', 't.me.example'), link.replace(username, 'otra_cuenta_bot'),
     link.replace('https:', 'http:'), link.slice(0, -1), link + '&more=1', link + '#', null]) {

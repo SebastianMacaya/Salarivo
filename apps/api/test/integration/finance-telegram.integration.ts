@@ -12,14 +12,37 @@ const webhookUrl = connectionUrl + "/webhook";
 const bot = { id: 832001234, is_bot: true, first_name: "Prueba", username: "finanzas_test_bot" };
 const chatId = 5300123456;
 const stranger = chatId + 1;
+const phone = "+5491100000000";
+// A synthetic grayscale frame header. Image decoding is replaced by the injected reader.
+const fixture = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 3, 0x84, 3, 0x20, 1, 1, 0x11, 0, 0xff, 0xd9]);
+const file = { file_id: "synthetic_photo_001", file_unique_id: "qa_unique_001", width: 800, height: 900, file_size: fixture.length };
+const filePath = "photos/file_123.jpg";
+type Outgoing = {
+  chat_id: number | string; text: string;
+  reply_markup?: { inline_keyboard: { text: string; callback_data: string }[][] };
+};
 
 // No network traffic. Accept only requests for the synthetic bot and never print request URLs.
 function fakeTelegram() {
   const token = bot.id + ":test" + randomUUID().replaceAll("-", "").slice(0, 31);
   const calls: string[] = [];
+  const sent: Outgoing[] = [];
+  const reader = { reads: 0, gate: Promise.resolve(), fail: false };
+  async function telegramReceipt(bytes: Buffer) {
+    assert.deepEqual(bytes, fixture);
+    reader.reads++;
+    await reader.gate;
+    if (reader.fail) throw new Error("synthetic-ocr-error");
+    return { amount: "23.48", currency: "ARS" as const };
+  }
   let secret = "", url = "";
   const telegramFetch: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
+    if (request.url === "https://api.telegram.org/file/bot" + token + "/" + filePath) {
+      assert.equal(request.method, "GET");
+      calls.push("download");
+      return new Response(Buffer.from(fixture), { headers: { "Content-Type": "image/jpeg", "Content-Length": String(fixture.length) } });
+    }
     const method = new URL(request.url).pathname.split("/").at(-1)!;
     assert.ok(request.url === "https://api.telegram.org/bot" + token + "/" + method);
     assert.equal(request.method, "POST");
@@ -34,9 +57,19 @@ function fakeTelegram() {
       url = body.url;
       return Response.json({ ok: true, result: true });
     }
+    if (method === "getFile") {
+      assert.equal((await request.json()).file_id, file.file_id);
+      return Response.json({ ok: true, result: { ...file, file_path: filePath } });
+    }
+    if (method === "sendMessage") {
+      const body = await request.json();
+      assert.equal(String(body.chat_id), String(chatId));
+      sent.push(body);
+      return Response.json({ ok: true, result: { message_id: 100 + sent.length, chat: { id: chatId, type: "private" } } });
+    }
     throw new Error("Unexpected Telegram method.");
   };
-  return { telegramFetch, token, calls, get secret() { return secret; } };
+  return { telegramFetch, telegramReceipt, reader, sent, token, calls, get secret() { return secret; } };
 }
 
 function message(update: number, text: string, actor = chatId) {
@@ -54,12 +87,28 @@ function callback(update: number, data: string, actor = chatId) {
   } };
 }
 
+function contact(update: number, userId: number, actor = chatId) {
+  const event = message(update, "", actor);
+  return { ...event, message: { ...event.message, text: undefined,
+    contact: { user_id: userId, first_name: "QA", phone_number: phone } } };
+}
+
+function photo(update: number, actor = chatId) {
+  const event = message(update, "", actor);
+  return { ...event, message: { ...event.message, text: undefined, photo: [file], caption: "merienda MP" } };
+}
+
 function buttons(response: LightMyRequestResponse) {
   assert.equal(response.statusCode, 200);
   const preview = response.json();
   assert.equal(preview.method, "sendMessage");
+  return confirmation(preview);
+}
+
+function confirmation(preview: Outgoing) {
   assert.equal(String(preview.chat_id), String(chatId));
-  const [save, cancel] = preview.reply_markup.inline_keyboard[0];
+  const [save, cancel] = preview.reply_markup?.inline_keyboard[0] ?? [];
+  assert.ok(save && cancel);
   assert.match(save.text, /guardar/i);
   assert.match(cancel.text, /cancelar/i);
   for (const button of [save, cancel]) {
@@ -89,7 +138,8 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
     ]);
     const telegram = fakeTelegram();
     const config = loadConfig({ ...process.env, APP_ENV: "test", LOG_LEVEL: "silent", PUBLIC_ORIGIN: origin });
-    const server = app = await buildApp(config, { provisionStorage: false, telegramFetch: telegram.telegramFetch });
+    const server = app = await buildApp(config, { provisionStorage: false,
+      telegramFetch: telegram.telegramFetch, telegramReceipt: telegram.telegramReceipt });
     await server.ready();
 
     async function user() {
@@ -227,12 +277,18 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
     assert.equal(payment.amount, movement.amount);
     assert.equal(financeSummary(book, movement.period).ARS.available, "902.59");
     assert.equal((await other.book()).revision, 0);
-    const exportStart = await server.inject({ method: "POST", url: "/api/v1/privacy/exports", headers: owner.headers, payload: {} });
-    assert.equal(exportStart.statusCode, 201);
-    const exported = await server.inject({ method: "GET", url: exportStart.json().data.downloadUrl, headers: owner.headers });
-    assert.equal(exported.statusCode, 200);
+    async function privacyExport() {
+      const start = await server.inject({ method: "POST", url: "/api/v1/privacy/exports", headers: owner.headers, payload: {} });
+      assert.equal(start.statusCode, 201);
+      const response = await server.inject({ method: "GET", url: start.json().data.downloadUrl, headers: owner.headers });
+      assert.equal(response.statusCode, 200);
+      return response;
+    }
+    const exported = await privacyExport();
     const profile = exported.json().account.telegram;
-    assert.deepEqual(Object.keys(profile).sort(), ["createdAt", "linkedAt", "username"]);
+    assert.deepEqual(Object.keys(profile).sort(), ["createdAt", "linkedAt", "phoneRequired", "phoneVerifiedAt", "photos", "username"]);
+    assert.equal(profile.photos, false);
+    assert.equal(profile.phoneRequired, false);
     assert.equal(profile.username, bot.username);
     assert.ok(profile.linkedAt);
     const stored = JSON.stringify(book) + exported.body
@@ -268,6 +324,137 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
     assert.deepEqual(final.movements, book.movements);
     assert.deepEqual(final.payments, book.payments);
     assert.deepEqual(telegram.calls, initialCalls);
+
+    await t.test("photos require the paired contact and confirmation, even after a successful download", async t => {
+      const code = await pairing(connect);
+      assert.equal((await webhook(message(23, code))).statusCode, 200);
+      const connected = { status: "connected", username: bot.username, photos: false, activationPending: false };
+      assert.deepEqual(await owner.status(), { ...connected, phone: "unset" });
+      const activation = await owner.post({ action: "photos", token: telegram.token });
+      assert.equal(activation.statusCode, 200);
+      const pending = { ...connected, phone: "required", activationPending: true };
+      assert.deepEqual(activation.json().data, pending);
+      assert.deepEqual(await owner.status(), pending);
+      const credential = async () => (await pool.query(
+        "SELECT photo_token,phone_hash,phone_verified_at FROM finance_telegram WHERE user_id=$1", [owner.id])).rows[0];
+      assert.deepEqual(await credential(), { photo_token: null, phone_hash: null, phone_verified_at: null });
+      const request = await webhook(message(24, "/verificar"));
+      assert.equal(request.statusCode, 200);
+      assert.ok(request.json().reply_markup.keyboard.flat().some((b: { request_contact?: boolean }) => b.request_contact));
+      await ignored(contact(25, stranger, stranger));
+      await webhook(contact(26, stranger));
+      assert.deepEqual(await owner.status(), pending);
+      assert.equal((await credential()).photo_token, null);
+      const verified = await webhook(contact(27, chatId));
+      assert.equal(verified.statusCode, 200);
+      assert.ok(!verified.body.includes(phone));
+      assert.deepEqual(await owner.status(), { ...connected, photos: true, phone: "verified" });
+      const protectedRow = await credential();
+      assert.ok(protectedRow.phone_verified_at);
+      assert.ok(Buffer.isBuffer(protectedRow.phone_hash) && !protectedRow.phone_hash.includes(phone.slice(1)));
+      assert.ok(Buffer.isBuffer(protectedRow.photo_token) && !protectedRow.photo_token.includes(telegram.token));
+      await ignored(photo(28, stranger));
+      assert.equal(telegram.calls.includes("getFile"), false);
+
+      async function outgoing(index: number) {
+        return t.waitFor(() => {
+          const sent = telegram.sent[index];
+          assert.ok(sent, "Expected a private message from the photo processor.");
+          return sent;
+        }, { timeout: 5000 });
+      }
+      // Hold OCR open. The webhook must acknowledge delivery before this read can finish.
+      const gate = Promise.withResolvers<void>();
+      telegram.reader.gate = gate.promise;
+      const first = photo(29);
+      let acknowledged = false;
+      const delivery = webhook(first).then(response => {
+        acknowledged = response.statusCode === 200;
+      });
+      try {
+        await t.waitFor(() => assert.ok(acknowledged && telegram.reader.reads === 1), { timeout: 5000 });
+        await ignored(first);
+        assert.equal(telegram.sent.length, 0);
+        assert.equal((await owner.book()).revision, 3);
+      } finally {
+        gate.resolve();
+        await delivery;
+      }
+      const cancelledPhoto = confirmation(await outgoing(0));
+      assert.equal(telegram.calls.filter(m => m === "download").length, 1);
+      await webhook(callback(30, cancelledPhoto.cancel));
+      assert.equal((await webhook(callback(31, cancelledPhoto.save))).json().method, "answerCallbackQuery");
+      assert.equal((await owner.book()).revision, 3);
+
+      assert.equal((await webhook(photo(32))).statusCode, 200);
+      const preview = await outgoing(1);
+      assert.match(preview.text, /23[,.]48/);
+      const selection = confirmation(preview);
+      await ignored(callback(33, selection.save, stranger));
+      assert.equal((await owner.book()).revision, 3);
+      assert.equal((await webhook(callback(34, selection.save))).json().method, "editMessageText");
+      assert.equal((await webhook(callback(35, selection.save))).json().method, "answerCallbackQuery");
+      const after = await owner.book();
+      assert.equal(after.revision, 4);
+      assert.equal(after.movements.length, 2);
+      assert.equal(after.payments.length, 2);
+      const expense = after.movements.find(m => m.id !== movement.id);
+      assert.ok(expense);
+      assert.equal(expense.kind, "expense");
+      assert.equal(expense.label, "merienda");
+      assert.equal(expense.amount, "23.48");
+      assert.equal(expense.categoryId, categoryId);
+      assert.equal(after.payments.find(p => p.movementId === expense.id)?.accountId, accountId);
+      assert.equal(financeSummary(after, expense.period).ARS.available, "879.11");
+      assert.equal((await other.book()).revision, 0);
+
+      telegram.reader.fail = true;
+      assert.equal((await webhook(photo(36))).statusCode, 200);
+      const failed = await outgoing(2);
+      assert.ok(failed.text && !failed.reply_markup?.inline_keyboard?.length);
+      assert.equal(telegram.reader.reads, 3);
+      assert.equal((await owner.book()).revision, 4);
+      const secured = await privacyExport();
+      const photoProfile = secured.json().account.telegram;
+      assert.deepEqual(Object.keys(photoProfile).sort(), Object.keys(profile).sort());
+      assert.ok(photoProfile.photos && photoProfile.phoneRequired && photoProfile.phoneVerifiedAt);
+      const persisted = JSON.stringify(after) + secured.body
+        + JSON.stringify((await pool.query("SELECT metadata_no_sensitive FROM audit_events")).rows)
+        + JSON.stringify(telegram.sent);
+      for (const sensitive of [telegram.token, telegram.secret, phone.slice(1), file.file_id, filePath, "synthetic-ocr-error"]) {
+        assert.ok(!persisted.includes(sensitive));
+      }
+      const disabled = await owner.post({ action: "disablePhotos" });
+      assert.equal(disabled.statusCode, 200);
+      assert.deepEqual(await owner.status(), { ...connected, phone: "verified" });
+      const disabledRow = await credential();
+      assert.equal(disabledRow.photo_token, null);
+      assert.ok(disabledRow.phone_hash.equals(protectedRow.phone_hash));
+      await webhook(photo(37));
+      assert.equal(telegram.calls.filter(m => m === "download").length, 3);
+      // Contact protection must survive disabling photos, including an already open text draft.
+      const beforeExpiry = buttons(await webhook(message(38, privateText)));
+      await pool.query("UPDATE finance_telegram SET phone_verified_at=now()-interval '31 days' WHERE user_id=$1", [owner.id]);
+      assert.equal((await owner.status()).phone, "required");
+      const expired = await webhook(callback(39, beforeExpiry.save));
+      assert.match(expired.json().text, /verificar/i);
+      assert.equal((await owner.book()).revision, 4);
+      await webhook(message(40, "/verificar"));
+      const changed = contact(41, chatId);
+      changed.message.contact.phone_number = "+5491100000001";
+      await webhook(changed);
+      assert.equal((await owner.status()).phone, "required");
+      assert.ok((await credential()).phone_hash.equals(protectedRow.phone_hash));
+      assert.equal((await webhook(message(42, privateText))).json().reply_markup, undefined);
+      await webhook(message(43, "/verificar"));
+      await webhook(contact(44, chatId));
+      assert.deepEqual(await owner.status(), { ...connected, phone: "verified" });
+      const restored = buttons(await webhook(message(45, privateText)));
+      await webhook(callback(46, restored.cancel));
+      assert.equal((await owner.book()).revision, 4);
+      assert.equal((await owner.post({ action: "disconnect" })).statusCode, 200);
+      assert.equal(await credential(), undefined);
+    });
   } finally {
     await app?.close();
     await db?.end();

@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { parseReceiptTotal, readTelegramReceipt, receiptJpegSize, telegramPhotoLimits } from "../src/telegram-receipt.ts";
+
+test("ticket totals use exact cents and specific labels instead of the largest number", () => {
+  const ticket = [
+    "PANADERÍA DE PRUEBA", "Nro 123456789", "SUB TOTAL $ 12.400,25", "DESCUENTO $ 400,20",
+    "TOTAL A PAGAR: $ 12.000,05", "TOTAL IVA 100,00", "EFECTIVO 20.000,00", "VUELTO 7.999,95",
+  ].join("\r\n");
+  assert.deepEqual(parseReceiptTotal(ticket), { amount: "12000.05", currency: "ARS", label: "Panadería" });
+  for (const text of [
+    "Importe total $3.500,00", "Monto pagado:ARS 3500.00", "Pagaste\n$ 3.500",
+    "COMPROBANTE DE PAGO\n12 de julio de 2026, 10:00 hs\n$ 3.500", "TOTAL\nAR$ 3500",
+    "TOTAL $3.500\nTotal pagado $ 3.500,00", "Pago aprobado\n13/03/2026\nARS $ 3500,00",
+  ]) assert.deepEqual(parseReceiptTotal(text), { amount: "3500.00", currency: "ARS" });
+  assert.equal(parseReceiptTotal("Monto total: $0,01")?.amount, "0.01");
+});
+
+test("USD requires clear currency without conflicts or name leakage", () => {
+  for (const value of ["USD 1,277.31", "U$S 1.277,31", "US$1277.31", "1.277,31 dólares", "$ 1277,31 USD"]) {
+    const text = "Comercio de prueba\nCliente ficticio\nTOTAL " + value;
+    assert.deepEqual(parseReceiptTotal(text), { amount: "1277.31", currency: "USD" });
+  }
+  assert.deepEqual(parseReceiptTotal("FARMACIA Ejemplo 123\nTOTAL $2,00"), {
+    amount: "2.00", currency: "ARS", label: "Farmacia",
+  });
+});
+
+test("unrelated, ambiguous, incomplete and unsafe OCR does not suggest a payment", () => {
+  for (const text of [
+    "", "$ 32.000,00", "Subtotal 44,10\nIVA $14,00\nVuelto $15,11", "Sub total 55",
+    "TARJETA 1200,00\nTOTAL DESCUENTOS $5,00", "TOTAL 1.00\nTOTAL 2.00", "TOTAL USD 10\nTOTAL ARS 10",
+    "TOTAL USD 10 ARS", "TOTAL $0", "TOTAL -123", "TOTAL 1E4", "TOTAL $1,100", "TOTAL $1,0",
+    "TOTAL $1,000,00", "TOTAL 0123", "TOTAL 1234567890", "TOTAL $ 20 54", "Total 5O,00",
+    "TOTAL 1/2", "TOTAL 12,30%", "IMPORTE $ 100 y $ 120", "TOTAL $4" + " ".repeat(50_000),
+    "Comprobante de pago\n12345678\nCBU", "Pago aprobado\n15/03/2026\nVuelto $ 42,00",
+  ]) assert.equal(parseReceiptTotal(text), null);
+});
+
+function frame(width: number, height: number, marker = 0xc0) {
+  const bytes = Buffer.from([0xff, 0xd8, 0xff, marker, 0, 11, 8, 0, 0, 0, 0, 1, 1, 0x11, 0, 0xff, 0xd9]);
+  bytes.writeUInt16BE(height, 7);
+  bytes.writeUInt16BE(width, 9);
+  return bytes;
+}
+
+test("JPEG headers are bounded before decode and an incomplete frame cannot reach OCR", async () => {
+  assert.deepEqual(receiptJpegSize(frame(3000, 4000)), { width: 3000, height: 4000 });
+  assert.deepEqual(receiptJpegSize(frame(320, 480, 0xc2)), { width: 320, height: 480 });
+  const badLength = frame(640, 480);
+  badLength.writeUInt16BE(65_535, 4);
+  for (const data of [
+    Buffer.from("not a jpeg"), Buffer.alloc(telegramPhotoLimits.bytes + 1), badLength,
+    frame(4001, 3000), frame(8193, 64), frame(600, 0), frame(600, 600, 0xc3),
+    frame(128, 128).subarray(0, -1), Buffer.concat([frame(300, 300), Buffer.from("tail")]),
+    Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(48, 0xff), Buffer.from([0xff, 0xd9])]),
+  ]) assert.equal(receiptJpegSize(data), null);
+  assert.equal(await readTelegramReceipt(frame(320, 240)), null);
+});

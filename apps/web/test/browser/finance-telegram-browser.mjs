@@ -14,16 +14,19 @@ function installTelegram(owner) {
     const body = JSON.parse(init.body || '{}');
     qa.calls.push(body.action || 'get');
     if (body.action && init.method !== 'POST') throw new Error('Expected POST');
-    if (body.action === 'connect' && body.token !== 'ejemplo-sintetico-qa') {
+    if (['connect', 'photos'].includes(body.action) && body.token !== 'ejemplo-sintetico-qa') {
       return Response.json({ error: { code: 'INVALID', message: 'Verificá el token de prueba.' } }, { status: 400 });
     }
+    if (!['connect', 'photos'].includes(body.action) && 'token' in body) throw new Error('Unexpected credential');
     if (body.action === 'connect' || body.action === 'renew') {
       qa.status = 'pending';
       const link = 'https://t.me/' + username + '?start=' + crypto.randomUUID().replaceAll('-', '');
       return Response.json({ data: { status: qa.status, username, link } });
     }
+    if (body.action === 'photos') qa.options = { activationPending: true, phone: 'required' };
+    if (body.action === 'disablePhotos') qa.options = { photos: false, phone: 'verified' };
     if (body.action === 'disconnect') qa.status = 'disconnected';
-    return Response.json({ data: { status: qa.status, username } });
+    return Response.json({ data: { status: qa.status, username, ...qa.options } });
   };
 }
 
@@ -33,6 +36,7 @@ export async function telegramChecks({ browser, visit, click, change, panel, lay
   await panel('settings');
   const summary = 'Gastos por Telegram';
   const field = page + '.querySelector("input[aria-describedby=telegram-token-note]")';
+  const photoField = page + '.querySelector("input[aria-describedby=telegram-photos-note]")';
   const link = page + '.querySelector("a[href*=\'?start=\']")';
   const title = '[...' + page + '.querySelectorAll("summary")].find(s=>s.textContent===' + JSON.stringify(summary) + ')';
   async function capture(name) {
@@ -67,10 +71,52 @@ export async function telegramChecks({ browser, visit, click, change, panel, lay
   await browser.waitFor(page + '.innerText.includes("Chat privado conectado")');
   assert.equal(await browser.evaluate('!!' + link), false);
   await capture('connected');
+  assert.equal(await browser.evaluate('!!' + photoField), false);
+  assert.match(await browser.evaluate(page + '.innerText'), /\/verificar/);
+  await browser.evaluate('window.__telegram.options = {phone:"verified"}');
+  await click('Verificar conexión');
+  await browser.waitFor(page + '.innerText.includes("Teléfono verificado")');
+  await click('Configurar fotos');
+  await browser.waitFor(photoField);
+  assert.equal(await browser.evaluate(photoField + '.type'), 'password');
+  assert.match(await browser.evaluate(page + '.innerText'), /token cifrado/);
+  assert.match(await browser.evaluate(page + '.innerText'), /OCR/);
+  await change(photoField, 'dato-incorrecto');
+  await click('Activar fotos');
+  await browser.waitFor(page + '.innerText.includes("Verificá el token de prueba.")');
+  assert.equal(await browser.evaluate(photoField + '.value'), '');
+  const sendToken = async () => {
+    await change(photoField, ' ejemplo-sintetico-qa ');
+    await click('Activar fotos');
+    await browser.waitFor(page + '.innerText.includes("Renovar activación")');
+    assert.equal(await browser.evaluate('!!' + photoField), false);
+  };
+  await sendToken();
+  await click('Cancelar activación');
+  await click('Configurar fotos');
+  await sendToken();
+  await click('Renovar activación');
+  await sendToken();
+  await capture('activation');
+  await browser.evaluate('window.__telegram.options = {photos:true, phone:"verified"}');
+  await click('Verificar conexión');
+  await browser.waitFor(page + '.innerText.includes("Fotos activadas")');
+  await capture('photos');
+  await browser.evaluate('window.__telegram.options.phone = "required"');
+  await click('Verificar conexión');
+  await browser.waitFor(page + '.innerText.includes("Para volver a cargar gastos")');
+  await browser.evaluate('window.__telegram.options.phone = "verified"');
+  await click('Verificar conexión');
+  await click('Desactivar fotos');
+  await browser.waitFor(page + '.innerText.includes("Configurar fotos")');
+  assert.match(await browser.evaluate(page + '.innerText'), /Teléfono verificado/);
   await click('Desconectar bot');
   await click('Confirmar desconexión');
   await browser.waitFor(field);
-  assert.deepEqual(await browser.evaluate('window.__telegram.calls'), ['get','connect','connect','get','renew','get','disconnect']);
+  assert.deepEqual(await browser.evaluate('window.__telegram.calls'), [
+    'get','connect','connect','get','renew','get','get','photos','photos','disablePhotos','photos','photos',
+    'get','get','get','disablePhotos','disconnect',
+  ]);
   assert.equal(await browser.evaluate('window.__writes.length'), 0);
   assert.doesNotMatch(await browser.evaluate('[location.href,...Object.values(localStorage),...Object.values(sessionStorage)].join()'),
     /ejemplo-sintetico-qa|ejemplo_de_vinculacion_qa_bot|\?start=/);

@@ -2,7 +2,7 @@ FROM node:24.15-bookworm-slim
 
 ENV NODE_ENV=production APP_ENV=production
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl \
+    && apt-get install -y --no-install-recommends curl libjpeg-turbo-progs tesseract-ocr tesseract-ocr-spa util-linux \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 

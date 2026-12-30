@@ -6,6 +6,8 @@ La [guía de uso](../finanzas.md) describe el recorrido diario. El [ADR 0021](..
 
 El [ADR 0023](../adr/0023-telegram-expenses.md) describe la conexión y sus límites. El [webhook](../../apps/api/src/finance-telegram.ts) acepta únicamente POST sin cookies ni origen de navegador con secreto propio. Un [analizador determinista](../../packages/finance/src/quick-expense.ts) identifica importe, descripción, moneda y cuenta usando el catálogo común y reglas del titular. El borrador no consulta recibos ni cotizaciones. Al confirmar se valida y guarda en la misma transacción versionada que la web. El chat recibe una vista previa con el detalle enviado y una indicación de si la cuenta es explícita o predeterminada. Los saldos y nombres de cuentas del libro permanecen en Salarivo.
 
+La protección por número y la lectura de tickets se habilitan por vínculo. El [lector de fotos](../../apps/api/src/telegram-receipt.ts) ejecuta OCR neuronal local en segundo plano. El borrador usa el importe leído, una etiqueta genérica o la descripción del pie y la cuenta indicada o predeterminada. No se crea un adjunto. La confirmación pasa por el mismo control de versión del libro.
+
 ## Flujo y límites de acceso
 
 La ruta `/?section=finance` monta el módulo React bajo la identidad de la sesión. La API Fastify exige la misma autenticación que las demás pantallas del titular. Para leer o escribir el libro, la web adjunta el UUID de la cuenta que abrió el formulario en `X-Finance-Owner`. La API lo contrasta con la sesión antes de usar el UUID autenticado en las consultas. Si cambia la sesión, la operación se rechaza. Un ID recibido en el cuerpo nunca elige al propietario.

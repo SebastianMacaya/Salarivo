@@ -10,15 +10,23 @@ La carga cotidiana desde el teléfono necesita una confirmación breve y explíc
 
 ## Decisión
 
-Cada titular configura su propio bot desde una sesión autenticada con el control de titular de Finanzas. La API usa el token para consultar la identidad del bot, comprobar que no esté destinado a otro webhook y registrar el [webhook HTTPS](https://core.telegram.org/bots/api#setwebhook) en el origen público de la instalación. El token se descarta. El bot y el usuario del libro tienen restricciones de unicidad.
+Cada titular configura su propio bot desde una sesión autenticada con el control de titular de Finanzas. La API usa el token para consultar la identidad del bot, comprobar que no esté destinado a otro webhook y registrar el [webhook HTTPS](https://core.telegram.org/bots/api#setwebhook) en el origen público de la instalación. El alta por texto descarta el token. La lectura opcional de fotos requiere autorización adicional. El bot y el usuario del libro tienen restricciones de unicidad.
 
 La [migración 039](../../packages/database/migrations/039_finance_telegram.sql) guarda huellas del secreto del webhook y del código del [enlace de un solo uso](https://core.telegram.org/bots/features#deep-linking). El código dura diez minutos. Al vincular se reemplaza su huella por un HMAC del chat privado, calculado con el secreto recibido en la cabecera. El primer chat que presente el código correcto queda autorizado. Cada mensaje exige remitente humano igual al chat, titular activo con sus aceptaciones vigentes y secreto correcto. La desvinculación elimina esa autorización.
 
 La respuesta al webhook contiene una [operación de Telegram](https://core.telegram.org/bots/api#making-requests-when-getting-updates). Los botones identifican el borrador con un valor aleatorio. El proceso de API retiene hasta diez borradores por conexión y mil en total. Cada uno vence a los diez minutos y se retira en el siguiente barrido de quince segundos. El bloqueo de la vinculación serializa las confirmaciones. El identificador creciente del mensaje en el chat evita repeticiones. La revisión, el identificador de solicitud y las validaciones del libro protegen la escritura atómica del gasto y su pago.
 
+## Contacto y lectura opcional de tickets
+
+La [migración 040](../../packages/database/migrations/040_telegram_receipts.sql) permite exigir que el titular comparta su [contacto de Telegram](https://core.telegram.org/bots/api#keyboardbutton) a pedido del bot. El identificador de ese contacto debe coincidir con el remitente y el chat. La primera verificación fija la huella HMAC del número usando un prefijo propio. Cada treinta días se requiere una verificación nueva. En el intervalo se comprueban el chat, el estado del vínculo y la fecha de verificación. Telegram no entrega el número en cada mensaje. Un cambio detectado bloquea la carga y requiere verificar el número original o desconectar y vincular nuevamente desde Salarivo.
+
+Para habilitar fotos se exige otra entrega del token en la sesión del titular. La API verifica identidad del bot y destino de entregas. El proceso mantiene el token en memoria hasta la verificación de contacto, como máximo diez minutos más el intervalo de limpieza. Al verificar, el [adaptador](../../apps/api/src/telegram-photos.ts) cifra el token con AES-256-GCM, IV aleatorio y el titular como dato autenticado. La clave se deriva por HMAC con un contexto específico y el secreto aleatorio de la cabecera de Telegram. La base conserva una huella del secreto. Se necesita una entrega autorizada para descifrar la credencial y llamar a [getFile](https://core.telegram.org/bots/api#getfile) y enviar el borrador. La desactivación borra la credencial, cancela la cola y descarta los borradores de fotos.
+
+El endpoint acepta referencias de fotos de Telegram. La descarga, validación y lectura se hacen fuera del pedido, en una cola volátil independiente del procesamiento salarial. La cola admite un trabajo por vínculo, seis por minuto por vínculo, doce en espera y una lectura activa. Se vuelve a comprobar la autorización antes de descargar y antes de armar el borrador. Un reinicio puede requerir reenviar la foto. El [lector local](../../apps/api/src/telegram-receipt.ts) conserva solo un importe inequívoco, la moneda y una etiqueta genérica opcional. El titular puede agregar el detalle y la cuenta en el pie de foto y debe confirmar la carga.
+
 ## Alternativas
 
-Un bot común concentraría en una credencial la conversación de todos los titulares. Guardar el token permitiría enviar notificaciones y quitar el webhook remotamente, a cambio de mantener la capacidad de controlar el bot. Los borradores persistentes ampliarían la retención de gastos sin confirmar.
+Un bot común concentraría en una credencial la conversación de todos los titulares. Conservar el token para todos los chats ampliaría innecesariamente los secretos bajo custodia. Queda limitado a quienes activan las fotos. Los borradores persistentes ampliarían la retención de gastos sin confirmar.
 
 ## Consecuencias y revisión
 

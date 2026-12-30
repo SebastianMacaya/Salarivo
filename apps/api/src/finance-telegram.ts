@@ -1,7 +1,9 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { currentLegalAcknowledgementsSql, pool, withTransaction, type PoolClient } from "@salarivo/database";
-import { buenosAiresDate, emptyFinance, financialPeriod, parseQuickExpense } from "@salarivo/finance";
+import { buenosAiresDate, emptyFinance, financialPeriod, parseQuickExpense, suggestCategory } from "@salarivo/finance";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { readTelegramReceipt } from "./telegram-receipt.ts";
+import { botToken, object, openPhotoToken, protectToken, selectPhoto, telegramClient, TelegramPhotoQueue, type Photo } from "./telegram-photos.ts";
 import { financeOwnerGuard, saveBook } from "./finance-routes.ts";
 import { FinanceError, parseCommand, type FinanceCommand } from "./finance-validation.ts";
 
@@ -11,32 +13,18 @@ const secretHeader = "x-telegram-bot-api-secret-token";
 const ttl = 10 * 60_000;
 const help = "Escribí el importe, el gasto y la cuenta. Por ejemplo, 2500 merienda MP. Revisá el borrador y tocá Guardar o Cancelar. No envíes claves ni números bancarios.";
 const hash = (text: string) => createHash("sha256").update(text).digest();
-type Options = Parameters<typeof financeOwnerGuard>[0] & { publicOrigin: string; telegramFetch: typeof fetch };
-type Payload = Record<string, unknown>;
-const object = (value: unknown): value is Payload => !!value && typeof value === "object" && !Array.isArray(value);
+type Options = Parameters<typeof financeOwnerGuard>[0] & {
+  publicOrigin: string; telegramFetch: typeof fetch; telegramReceipt: typeof readTelegramReceipt;
+};
+type Receipt = NonNullable<Awaited<ReturnType<typeof readTelegramReceipt>>>;
 const id = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 
-async function provision(token: string, owner: string, { publicOrigin, telegramFetch, ApiError }: Options) {
+async function validateBot(token: string, options: Options) {
+  const { publicOrigin, ApiError } = options;
   if (!publicOrigin.startsWith("https://")) {
     throw new ApiError(503, "TELEGRAM_HTTPS", "La conexión con Telegram necesita HTTPS.");
   }
-  // Never surface a request URL, upstream body or transport error. The token is used only here.
-  async function call(method: "getMe" | "getWebhookInfo" | "setWebhook", body = {}) {
-    let response: unknown;
-    try {
-      const result = await telegramFetch("https://api.telegram.org/bot" + token + "/" + method, {
-        method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
-        headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-      });
-      response = await result.json();
-    } catch {
-      throw new ApiError(503, "TELEGRAM_UNAVAILABLE", "No pudimos conectar con Telegram. Probá de nuevo.");
-    }
-    if (!object(response) || response.ok !== true) {
-      throw new ApiError(400, "TELEGRAM_FAILED", "Telegram rechazó la conexión. Revisá el token de BotFather.");
-    }
-    return response.result;
-  }
+  const { call } = telegramClient(token, options);
   const bot = await call("getMe");
   if (!object(bot) || bot.is_bot !== true || !id(bot.id) || !token.startsWith(bot.id + ":")
     || typeof bot.username !== "string" || !/^[A-Za-z0-9_]{5,32}$/.test(bot.username)) {
@@ -47,15 +35,20 @@ async function provision(token: string, owner: string, { publicOrigin, telegramF
   if (!object(info) || (info.url !== "" && info.url !== url)) {
     throw new ApiError(409, "BOT_IN_USE", "Ese bot ya usa otra integración. Creá uno nuevo en BotFather.");
   }
+  return { call, url, username: bot.username, botId: bot.id, active: info.url === url };
+}
+
+async function provision(token: string, owner: string, options: Options) {
+  const { ApiError } = options;
+  const { call, url, username, botId } = await validateBot(token, options);
   const secret = randomBytes(32).toString("base64url");
   const code = randomBytes(24).toString("base64url");
-  const username = bot.username;
   return withTransaction(async client => {
     // Reserve both owner and bot before changing Telegram's endpoint. Roll back on failure.
     const inserted = await client.query(`INSERT INTO finance_telegram
       (user_id,bot_id,username,secret_hash,pair_hash,expires_at)
       VALUES ($1,$2,$3,$4,$5,now()+interval '10 minutes') ON CONFLICT DO NOTHING`,
-      [owner, bot.id, username, hash(secret), hash(code)]);
+      [owner, botId, username, hash(secret), hash(code)]);
     if (!inserted.rowCount) throw new ApiError(409, "BOT_IN_USE", "Ya existe una conexión para esta cuenta o este bot.");
     if (await call("setWebhook", {
       url, secret_token: secret, allowed_updates: ["message", "callback_query"], max_connections: 1,
@@ -70,6 +63,8 @@ function invitation(username: string, code: string) {
 
 type Event = { chat: number; message: number; at: number } & (
   | { kind: "message"; text: string }
+  | { kind: "contact"; phone: string }
+  | { kind: "photo"; file: Photo | null; text: string }
   | { kind: "button"; queryId: string; nonce: string; save: boolean }
 );
 
@@ -85,7 +80,18 @@ export function readTelegramEvent(input: unknown, botId: string): Event | null {
   if (!object(from) || from.is_bot !== false || from.id !== msg.chat.id) return null;
   const base = { chat: msg.chat.id, message: msg.message_id, at: msg.date * 1000 };
   if (!callback) {
-    if (typeof msg.text !== "string" || base.at > Date.now() + 30_000 || base.at < Date.now() - ttl) return null;
+    if (base.at > Date.now() + 30_000 || base.at < Date.now() - ttl) return null;
+    if (msg.contact !== undefined) {
+      const c = msg.contact;
+      if (!object(c) || c.user_id !== from.id || typeof c.phone_number !== "string"
+        || !/^\+?[1-9]\d{6,14}$/.test(c.phone_number) || msg.text || msg.photo) return null;
+      return { ...base, kind: "contact", phone: c.phone_number.replace(/^\+/, "") };
+    }
+    if (msg.photo !== undefined) {
+      if (!Array.isArray(msg.photo) || msg.text || (msg.caption !== undefined && typeof msg.caption !== "string")) return null;
+      return { ...base, kind: "photo", file: selectPhoto(msg.photo), text: msg.caption?.trim() ?? "" };
+    }
+    if (typeof msg.text !== "string") return null;
     return { ...base, kind: "message", text: msg.text.trim() };
   }
   if (msg.from.is_bot !== true || String(msg.from.id) !== botId || typeof callback.id !== "string"
@@ -94,13 +100,29 @@ export function readTelegramEvent(input: unknown, botId: string): Event | null {
   return action ? { ...base, kind: "button", queryId: callback.id, save: action[1] === "save", nonce: action[2]! } : null;
 }
 
-type Draft = { binding: string; expires: number; command: FinanceCommand };
+type Draft = { binding: string; expires: number; command: FinanceCommand; photo: boolean };
+type State = {
+  drafts: Map<string, Draft>;
+  pending: Map<string, { token: Buffer; expires: number }>;
+  queue: TelegramPhotoQueue;
+};
+function forgetActivation(state: State, binding: string) {
+  state.pending.get(binding)?.token.fill(0);
+  state.pending.delete(binding);
+}
+function revoke(state: State, binding: string, all: boolean) {
+  forgetActivation(state, binding);
+  state.queue.cancel(binding);
+  for (const [nonce, draft] of state.drafts) {
+    if (draft.binding === binding && (all || draft.photo)) state.drafts.delete(nonce);
+  }
+}
 const say = (chat_id: number, text: string) => ({ method: "sendMessage", chat_id, text });
 
-async function preview(client: PoolClient, owner: string, event: Event & { kind: "message" },
-  binding: string, drafts: Map<string, Draft>) {
+async function preview(client: PoolClient, owner: string, event: Event & { kind: "message" | "photo" },
+  binding: string, drafts: Map<string, Draft>, receipt?: Receipt) {
   const { text, chat, at } = event;
-  if (text.startsWith("/") || !text) return say(chat, help);
+  if (text.startsWith("/") || (!text && !receipt)) return say(chat, help);
   const book = await client.query("SELECT revision FROM finance_books WHERE user_id = $1 FOR SHARE", [owner]);
   if (!book.rowCount) return say(chat, "Agregá una cuenta en Finanzas antes de cargar gastos.");
   const data = emptyFinance();
@@ -110,11 +132,23 @@ async function preview(client: PoolClient, owner: string, event: Event & { kind:
     const list: { id: string }[] = data[row.collection as "accounts" | "categories" | "rules" | "settings"];
     list.push({ ...row.payload, id: row.id });
   }
-  const parsed = parseQuickExpense(text, data);
+  const parsed = parseQuickExpense(receipt ? receipt.currency + " " + receipt.amount + " " + text : text, data);
+  if (receipt && (parsed.issue || parsed.amount !== receipt.amount || parsed.currency !== receipt.currency)) {
+    return say(chat, "Usá el pie de foto solo para el detalle y la cuenta, por ejemplo, merienda MP. No se guardó el gasto.");
+  }
+  if (receipt && !parsed.label) {
+    parsed.label = receipt.label ?? "Compra";
+    const suggested = suggestCategory(data, parsed.label);
+    if (suggested) parsed.categoryId = suggested;
+  }
   if (parsed.issue || !parsed.amount || !parsed.label) return say(chat, parsed.issue || help);
   const { label, amount, currency, categoryId } = parsed;
   const accountId = parsed.accountId ?? data.settings[0]?.expenseAccountId;
   const account = data.accounts.find(a => a.id === accountId && a.currency === currency && !a.archived && a.type !== "investment");
+  if (receipt && !account) {
+    return say(chat, "Leí " + currency + " " + amount.replace(".", ",") +
+      ". Falta la cuenta. Mandá la foto con el nombre de tu cuenta o escribí el gasto completo. No se guardó.");
+  }
   if (!account) return say(chat, "Incluí el nombre de una cuenta activa en " + currency + " o elegí la predeterminada en Finanzas.");
   const instant = new Date(at).toISOString();
   const cut = await client.query(`SELECT 1 FROM finance_records WHERE user_id=$1 AND current_version
@@ -131,11 +165,11 @@ async function preview(client: PoolClient, owner: string, event: Event & { kind:
     payments: [{ id: randomUUID(), movementId, accountId, at: instant, amount }],
   } });
   const nonce = randomBytes(16).toString("base64url");
-  drafts.set(nonce, { binding, expires: Date.now() + ttl, command });
+  drafts.set(nonce, { binding, photo: !!receipt, expires: Date.now() + ttl, command });
   const shown = amount.replace(".", ",").replace(/\B(?=(\d{3})+,)/g, ".");
   const via = parsed.accountId ? "Cuenta indicada" : "Cuenta predeterminada";
   return {
-    ...say(chat, label + " · " + currency + " " + shown + "\n" + via + " · " + date.split("-").reverse().join("/") +
+    ...say(chat, (receipt ? "Leí el ticket. Revisá el total.\n" : "") + label + " · " + currency + " " + shown + "\n" + via + " · " + date.split("-").reverse().join("/") +
       "\n¿Lo guardás como gasto pagado? Tenés 10 minutos."),
     reply_markup: { inline_keyboard: [[
       { text: "Guardar", callback_data: "save:" + nonce }, { text: "Cancelar", callback_data: "cancel:" + nonce },
@@ -143,15 +177,59 @@ async function preview(client: PoolClient, owner: string, event: Event & { kind:
   };
 }
 
-async function receive(client: PoolClient, secret: string, body: unknown, drafts: Map<string, Draft>, ApiError: Options["ApiError"]) {
-  const digest = hash(secret);
+async function lockBinding(client: PoolClient, digest: Buffer) {
   const result = await client.query(`SELECT t.*, t.expires_at > now() AS valid,
+      t.verify_until > now() AS challenge, t.phone_verified_at > now()-interval '30 days' AS verified,
       u.status='ACTIVE' AND u.deleted_at IS NULL AND ${currentLegalAcknowledgementsSql("u")}
       AND EXISTS (SELECT 1 FROM auth_accounts a WHERE a.user_id=u.id AND a.provider='GOOGLE')
       AND (u.role <> 'ADMIN' OR EXISTS (SELECT 1 FROM mfa_factors m WHERE m.user_id=u.id AND m.status='ACTIVE')) AS enabled
     FROM finance_telegram t JOIN users u ON u.id=t.user_id
     WHERE t.secret_hash=$1 FOR UPDATE OF t FOR SHARE OF u`, [digest]);
-  const link = result.rows[0];
+  return result.rows[0];
+}
+
+type PhotoWork = {
+  event: Event & { kind: "photo" }; file: Photo; owner: string; box: Buffer; secret: string;
+};
+
+async function processPhoto(job: PhotoWork, options: Options, state: State) {
+  const { owner, secret, event, box } = job;
+  const digest = hash(secret);
+  const chatHash = createHmac("sha256", secret).update(String(event.chat)).digest();
+  const active = async (client: PoolClient) => {
+    const current = await lockBinding(client, digest);
+    return current?.enabled && current.user_id === owner && current.verified && current.photo_token?.equals(box)
+      && current.chat_hash?.equals(chatHash);
+  };
+  if (!await withTransaction(active)) return;
+  const bot = telegramClient(openPhotoToken(box, secret, owner), options);
+  let receipt: Receipt | null = null;
+  try {
+    const bytes = await bot.photo(job.file);
+    try { receipt = await options.telegramReceipt(bytes); }
+    finally { bytes.fill(0); }
+  } catch {
+    // An unreadable ticket and a failed download both need a manual review, never a guessed total.
+  }
+  const result = await withTransaction(async client => {
+    if (!await active(client)) return;
+    if (!receipt || event.at < Date.now() - ttl) {
+      return say(event.chat, "No pude confirmar un total único. Enviá una foto clara de un solo ticket o escribí el gasto. No se guardó nada.");
+    }
+    return preview(client, owner, event, digest.toString("hex"), state.drafts, receipt);
+  });
+  if (result) {
+    const { method: _method, ...message } = result;
+    await bot.call("sendMessage", message);
+  }
+}
+
+const verifyHelp = "Escribí /verificar y compartí tu propio contacto desde el botón para habilitar los gastos.";
+async function receive(client: PoolClient, secret: string, body: unknown, state: State, ApiError: Options["ApiError"],
+  schedule: (job: PhotoWork) => void) {
+  const { drafts } = state;
+  const digest = hash(secret);
+  const link = await lockBinding(client, digest);
   if (!link) throw new ApiError(401, "INVALID_WEBHOOK", "Conexión no autorizada.");
   if (!link.enabled) return {};
   const event = readTelegramEvent(body, link.bot_id);
@@ -167,13 +245,53 @@ async function receive(client: PoolClient, secret: string, body: unknown, drafts
   }
   if (!timingSafeEqual(chatHash, link.chat_hash)) return {};
   const binding = digest.toString("hex");
-  if (event.kind === "message") {
+  if (event.kind !== "button") {
     if (event.message <= Number(link.last_message_id)) return {};
     await client.query("UPDATE finance_telegram SET last_message_id=$2 WHERE user_id=$1", [owner, event.message]);
+    if (event.kind === "message" && event.text === "/verificar") {
+      await client.query(`UPDATE finance_telegram SET phone_required=true, verify_until=now()+interval '10 minutes'
+        WHERE user_id=$1`, [owner]);
+      return {
+        ...say(event.chat, "Compartí tu propio contacto para proteger el bot con tu número. Salarivo conserva solo una huella. Tenés 10 minutos."),
+        reply_markup: { keyboard: [[{ text: "Verificar mi número", request_contact: true }]],
+          resize_keyboard: true, one_time_keyboard: true },
+      };
+    }
+    if (event.kind === "contact") {
+      if (!link.challenge) return say(event.chat, verifyHelp);
+      const phone = createHmac("sha256", secret).update("phone:" + event.phone).digest();
+      if (link.phone_hash && !timingSafeEqual(phone, link.phone_hash)) {
+        await client.query("UPDATE finance_telegram SET phone_verified_at=NULL, verify_until=NULL WHERE user_id=$1", [owner]);
+        revoke(state, binding, true);
+        return say(event.chat, "El contacto no coincide. Se bloquearon los gastos. Revisá la conexión en Salarivo.");
+      }
+      const pending = state.pending.get(binding);
+      const token = pending && pending.expires > Date.now()
+        ? protectToken(pending.token.toString("utf8"), secret, owner) : null;
+      await client.query(`UPDATE finance_telegram SET phone_hash=$2, phone_verified_at=now(),
+        verify_until=NULL, photo_token=COALESCE($3, photo_token) WHERE user_id=$1`, [owner, phone, token]);
+      forgetActivation(state, binding);
+      const message = token || link.photo_token
+        ? "Número verificado. Fotos activas. Mandá un ticket con un detalle y la cuenta en el pie de foto, por ejemplo, merienda MP. Revisá el total antes de guardar."
+        : "Número verificado. Ya podés anotar gastos por texto. Para enviar fotos, activalas en Ajustes de Finanzas.";
+      return { ...say(event.chat, message), reply_markup: { remove_keyboard: true } };
+    }
+  }
+  if (link.phone_required && !link.verified) return say(event.chat, verifyHelp);
+  if (event.kind === "photo") {
+    if (!link.photo_token) return say(event.chat, "Activá las fotos en Finanzas → Ajustes → Gastos por Telegram.");
+    if (!event.file || event.text.length > 300) return say(event.chat, "Enviá una sola foto de hasta 4 MB con un pie breve.");
+    schedule({ owner, event, file: event.file, box: link.photo_token, secret });
+    return say(event.chat, "Estoy leyendo el ticket. Esperá el borrador antes de confirmar.");
+  }
+  if (event.kind === "message") {
+    if (link.photo_token && event.text === "/help") {
+      return say(event.chat, help + " También podés enviar una foto por ticket con la cuenta en el pie, por ejemplo, MP.");
+    }
     return preview(client, owner, event, binding, drafts);
   }
   const draft = drafts.get(event.nonce);
-  if (!draft || draft.binding !== binding || draft.expires <= Date.now()) {
+  if (!draft || draft.binding !== binding || (draft.photo && !link.photo_token) || draft.expires <= Date.now()) {
     return { method: "answerCallbackQuery", callback_query_id: event.queryId,
       text: "El borrador venció o ya se procesó. Revisá tus movimientos antes de reenviarlo." };
   }
@@ -194,27 +312,57 @@ async function receive(client: PoolClient, secret: string, body: unknown, drafts
 export function registerTelegramRoutes(app: FastifyInstance, options: Options) {
   const { ApiError } = options;
   const preHandler = financeOwnerGuard(options);
-  const drafts = new Map<string, Draft>();
+  const state: State = { drafts: new Map(), pending: new Map(), queue: new TelegramPhotoQueue() };
   const purge = setInterval(() => {
-    for (const [nonce, draft] of drafts) if (draft.expires <= Date.now()) drafts.delete(nonce);
+    for (const [nonce, draft] of state.drafts) if (draft.expires <= Date.now()) state.drafts.delete(nonce);
+    for (const [key, item] of state.pending) if (item.expires <= Date.now()) forgetActivation(state, key);
   }, 15_000);
   purge.unref();
-  app.addHook("onClose", async () => { clearInterval(purge); drafts.clear(); });
-
-  app.get(path, { preHandler }, async request => {
-    const result = await pool.query("SELECT username, linked_at FROM finance_telegram WHERE user_id=$1", [request.authUser!.id]);
-    const link = result.rows[0];
-    return { data: link ? { status: link.linked_at ? "connected" : "pending", username: link.username }
-      : { status: "disconnected" } };
+  app.addHook("onClose", async () => {
+    clearInterval(purge);
+    for (const key of state.pending.keys()) forgetActivation(state, key);
+    await state.queue.close();
+    state.drafts.clear();
   });
+
+  async function status(owner: string) {
+    const result = await pool.query(`SELECT username,linked_at,secret_hash,photo_token IS NOT NULL AS photos,
+        CASE WHEN NOT phone_required THEN 'unset' WHEN phone_verified_at > now()-interval '30 days'
+        THEN 'verified' ELSE 'required' END AS phone FROM finance_telegram WHERE user_id=$1`, [owner]);
+    const link = result.rows[0];
+    if (!link) return { status: "disconnected" };
+    if (!link.linked_at) return { status: "pending", username: link.username };
+    const activation = state.pending.get(link.secret_hash.toString("hex"));
+    return { status: "connected", username: link.username, photos: link.photos, phone: link.phone,
+      activationPending: !!activation && activation.expires > Date.now() };
+  }
+
+  app.get(path, { preHandler }, async request => ({ data: await status(request.authUser!.id) }));
   app.post(path, { preHandler, bodyLimit: 1024, config: { rateLimit: { max: 12, timeWindow: "1 minute" } } }, async request => {
     const owner = request.authUser!.id;
     const body = request.body;
     if (object(body) && body.action === "disconnect") {
       const removed = await pool.query("DELETE FROM finance_telegram WHERE user_id=$1 RETURNING secret_hash", [owner]);
       const binding = removed.rows[0]?.secret_hash.toString("hex");
-      for (const [nonce, draft] of drafts) if (draft.binding === binding) drafts.delete(nonce);
+      if (binding) revoke(state, binding, true);
       return { data: { status: "disconnected" } };
+    }
+    if (object(body) && body.action === "disablePhotos") {
+      const row = await pool.query("UPDATE finance_telegram SET photo_token=NULL WHERE user_id=$1 RETURNING secret_hash", [owner]);
+      if (row.rowCount) revoke(state, row.rows[0].secret_hash.toString("hex"), false);
+      return { data: await status(owner) };
+    }
+    if (object(body) && body.action === "photos" && typeof body.token === "string") {
+      const bot = await validateBot(body.token, options);
+      if (!bot.active) throw new ApiError(409, "BOT_CHANGED", "Usá el token del bot que vinculaste a esta cuenta.");
+      const row = await pool.query(`UPDATE finance_telegram SET phone_required=true, verify_until=NULL
+        WHERE user_id=$1 AND bot_id=$2 AND linked_at IS NOT NULL AND photo_token IS NULL RETURNING secret_hash`,
+        [owner, bot.botId]);
+      if (!row.rowCount) throw new ApiError(409, "BOT_CHANGED", "Revisá el bot y la conexión en Salarivo.");
+      const binding = row.rows[0].secret_hash.toString("hex");
+      forgetActivation(state, binding);
+      state.pending.set(binding, { token: Buffer.from(body.token), expires: Date.now() + ttl });
+      return { data: await status(owner) };
     }
     if (object(body) && body.action === "renew") {
       const code = randomBytes(24).toString("base64url");
@@ -224,7 +372,7 @@ export function registerTelegramRoutes(app: FastifyInstance, options: Options) {
       return { data: invitation(pending.rows[0].username, code) };
     }
     if (!object(body) || body.action !== "connect" || typeof body.token !== "string"
-      || !/^[1-9]\d{4,15}:[a-zA-Z0-9_-]{30,64}$/.test(body.token)) {
+      || !botToken.test(body.token)) {
       throw new ApiError(400, "INVALID_TOKEN", "Revisá el token de BotFather.");
     }
     return { data: await provision(body.token, owner, options) };
@@ -232,7 +380,18 @@ export function registerTelegramRoutes(app: FastifyInstance, options: Options) {
 
   app.post(telegramWebhook, { bodyLimit: 32 * 1024, onRequest: verifyHeader }, async request => {
     const secret = request.headers[secretHeader] as string;
-    return withTransaction(client => receive(client, secret, request.body, drafts, ApiError));
+    let job: PhotoWork | undefined;
+    const reply = await withTransaction(client => receive(client, secret, request.body, state, ApiError, work => { job = work; }));
+    // Schedule only after commit. No download, decoding or OCR in the webhook.
+    if (job) {
+      const task = job;
+      const accepted = state.queue.schedule(hash(secret).toString("hex"), async () => {
+        try { await processPhoto(task, options, state); }
+        catch { app.log.warn({ errorCode: "TELEGRAM_PHOTO_FAILED" }, "telegram photo failed"); }
+      });
+      if (!accepted) return say(job.event.chat, "Todavía hay fotos en proceso. Probá de nuevo en un minuto.");
+    }
+    return reply;
   });
 
   async function verifyHeader(request: FastifyRequest) {

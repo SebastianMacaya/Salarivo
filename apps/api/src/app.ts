@@ -35,6 +35,7 @@ import {
 } from "./admin-rbac.ts";
 import { registerAdminRoutes } from "./admin-routes.ts";
 import { registerDataRoutes } from "./data-routes.ts";
+import { readTelegramReceipt } from "./telegram-receipt.ts";
 import { registerTelegramRoutes, telegramWebhook } from "./finance-telegram.ts";
 import { registerFinanceRoutes } from "./finance-routes.ts";
 import type { Storage } from "./storage.ts";
@@ -583,7 +584,7 @@ type LegalQuery = { version?: string };
 
 export async function buildApp(
   config: ApiConfig,
-  options: { provisionStorage?: boolean; googleOidc?: GoogleOidcClient; storage?: Storage; telegramFetch?: typeof fetch } = {},
+  options: { provisionStorage?: boolean; googleOidc?: GoogleOidcClient; storage?: Storage; telegramFetch?: typeof fetch; telegramReceipt?: typeof readTelegramReceipt } = {},
 ): Promise<FastifyInstance> {
   const app = Fastify({
     bodyLimit: 256 * 1024,
@@ -2043,7 +2044,7 @@ export async function buildApp(
   await registerJurisdictionRoutes(app, { config, requireAuth, ApiError });
   registerFinanceRoutes(app, { requireAuth, ApiError });
   registerTelegramRoutes(app, { requireAuth, ApiError, publicOrigin: config.publicOrigin,
-    telegramFetch: options.telegramFetch ?? fetch });
+    telegramFetch: options.telegramFetch ?? fetch, telegramReceipt: options.telegramReceipt ?? readTelegramReceipt });
 
   await registerDataRoutes(app, {
     config,
