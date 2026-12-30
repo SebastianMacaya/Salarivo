@@ -26,6 +26,7 @@ test("bank transfers read the debit, execution date and rent concept without ret
   assert.deepEqual(parseReceiptTotal(transfer), { amount: "123456.78", currency: "ARS", origin: "santander" });
   const bare = parseReceiptTotal(transfer, true);
   assert.equal(bare?.clues?.match("Alquiler"), "Alquiler");
+  assert.equal(bare?.clues?.rent, true);
   assert.equal(bare?.clues?.date, "2026-09-04");
   assert.equal(bare?.clues?.paymentDocument, true);
   assert.equal(bare?.clues?.ambiguous, false);
@@ -42,6 +43,20 @@ test("bank transfers read the debit, execution date and rent concept without ret
   for (const value of ["\n12345678", "Cuenta destino 11111", "$ 12.34,55", "$ 0,00", "$ 12,0O"]) {
     assert.equal(parseReceiptTotal("Importe debitado " + value), null);
   }
+});
+
+test("a captionless rent draft requires both a payment and a clear housing concept", () => {
+  const proof = "Comprobante de transferencia\nMonto transferido $ 12.000,00\n";
+  for (const concept of ["Concepto: alquiler", "Concepto de transferencia\nAlquileres", "Motivo: Alquiler de vivienda",
+    "Servicio: Alquiler 04/2027"]) {
+    assert.equal(parseReceiptTotal(proof + concept, true)?.clues?.rent, true);
+  }
+  for (const unrelated of ["Cuenta destino: Alquileres", "Titular cuenta destino Alquiler", "Para: Alquileres",
+    "Concepto: alquiler de autos", "Motivo: compra", "Concepto: devolución de alquiler"]) {
+    assert.equal(parseReceiptTotal(proof + unrelated, true)?.clues?.rent, false);
+  }
+  assert.equal(parseReceiptTotal("Factura\nTotal $ 12.000,00\nConcepto: alquiler", true)?.clues?.rent, false);
+  assert.equal(parseReceiptTotal(proof + "Concepto: alquiler\nServicio: Gas", true)?.clues?.ambiguous, true);
 });
 
 test("USD requires clear currency without conflicts or name leakage", () => {

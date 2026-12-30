@@ -5,6 +5,7 @@ import type { Currency, FinanceChanges, FinanceData, Payment } from "./model.ts"
 type Request = {
   label: string; amount: string; currency: Currency; period: string; accountId: string; at: string;
 };
+type PaymentInput = Omit<Request, "label" | "period">;
 type Preview = { issue: string } | {
   amount: string; pending: string; rental: boolean; changes: FinanceChanges;
 };
@@ -101,24 +102,56 @@ export function suggestReceiptPayments(data: Pick<FinanceData, "movements" | "pa
   return found.length ? found : "review";
 }
 
+function validAccount(data: FinanceData, { accountId, currency }: PaymentInput) {
+  return data.accounts.some(a => a.id === accountId && a.currency === currency && !a.archived && a.type !== "investment");
+}
+
+const review = "Revisá el importe y el estado del compromiso en Salarivo antes de registrar el pago.";
+
 export function quickPayment(data: FinanceData, request: Request, id: () => string): Preview {
-  const { accountId, currency, at } = request;
-  const review = { issue: "Revisá el importe y el estado del compromiso en Salarivo antes de registrar el pago." };
-  if (!words(request.label) || !data.accounts.some(a => a.id === accountId && a.currency === currency && !a.archived && a.type !== "investment")) return review;
+  if (!words(request.label) || !validAccount(data, request)) return { issue: review };
   const { component, matches } = obligations(data, request);
   if (component) return { issue: "Ese concepto se paga junto con el alquiler. Escribí «pagué alquiler» y la cuenta o revisá la liquidación en Salarivo." };
   if (!matches.length) return { issue: "No encontré ese compromiso en el período indicado. Revisá el nombre o indicá el mes (MM/AAAA). Para un gasto nuevo escribí, por ejemplo, 2500 merienda MP." };
   if (matches.length > 1) return { issue: "Hay más de una coincidencia. Escribí el nombre completo del compromiso o elegilo en Salarivo." };
   const { rows, rent } = matches[0]!;
+  return paymentPreview(data, request, rows, !!rent, id);
+}
+
+// A receipt identifies a debit, not a billing period. Offer only distinct months
+// where the entire confirmed group can accept that debit without changing the bill.
+export function pendingRentPayments(data: FinanceData, request: PaymentInput, id: () => string) {
+  type Choice = { period: string; pending: string; changes: FinanceChanges };
+  const choices = new Map<string, Choice | null>();
+  if (!request.amount || !validAccount(data, request)) return [];
+  const { allItems } = financeSummary(data, buenosAiresDate(request.at).slice(0, 7), { asOf: request.at, carry: false });
+  const { byItem } = rentIndex(allItems, data.payments);
+  const originals = new Map(data.movements.map(m => [m.id, m]));
+  const payments = Map.groupBy(data.payments, p => p.movementId);
+  for (const { pending } of new Set(byItem.values())) {
+    const first = pending[0];
+    if (!first || first.currency !== request.currency) continue;
+    const group = { ...data, movements: pending.map(m => originals.get(m.id)!),
+      payments: pending.flatMap(m => payments.get(m.id) ?? []) };
+    const result = paymentPreview(group, request, pending, true, id);
+    if ("issue" in result) continue;
+    const { period } = first;
+    choices.set(period, choices.has(period) ? null : { period, pending: result.pending, changes: result.changes });
+  }
+  return [...choices.values()].filter(choice => choice !== null).sort((a, b) => a.period.localeCompare(b.period));
+}
+
+function paymentPreview(data: FinanceData, request: PaymentInput, rows: MovementView[], rental: boolean, id: () => string): Preview {
+  const { accountId, at } = request;
   if (!rows.length || rows[0]!.status === "paid") return { issue: "Ese compromiso ya figura pagado. No se registró otro pago." };
-  if (rows.some(m => !m.payable || !m.included || !m.remaining || m.certainty !== "confirmed")) return review;
+  if (rows.some(m => !m.payable || !m.included || !m.remaining || m.certainty !== "confirmed")) return { issue: review };
   const ids = new Set(rows.map(m => m.id));
-  if (data.payments.some(p => ids.has(p.movementId) && !p.reversed && Date.parse(p.at) > Date.parse(at))) return review;
+  if (data.payments.some(p => ids.has(p.movementId) && !p.reversed && Date.parse(p.at) > Date.parse(at))) return { issue: review };
   const owed = rows.reduce((total, row) => total + cents(row.remaining!), 0n);
   const amount = request.amount ? cents(request.amount) : owed;
   if (amount <= 0n || amount > owed) return { issue: "El importe debe ser positivo y no superar el saldo pendiente. Revisalo en Salarivo." };
-  const preview = { amount: decimal(amount), pending: decimal(owed - amount), rental: !!rent };
-  if (rent) {
+  const preview = { amount: decimal(amount), pending: decimal(owed - amount), rental };
+  if (rental) {
     const plan = rentPlan(rows);
     const allocation = rentDistribution(plan, amount, amount < owed);
     return { ...preview, changes: rentChanges(data, plan, allocation, { accountId, at }, id) };

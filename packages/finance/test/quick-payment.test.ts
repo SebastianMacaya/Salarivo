@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { emptyFinance, parseQuickPayment, quickPayment, receiptPayments, suggestReceiptPayments, type Movement } from "../src/index.ts";
+import { emptyFinance, parseQuickPayment, pendingRentPayments, quickPayment, receiptPayments, suggestReceiptPayments, type Movement } from "../src/index.ts";
 
 const period = "2026-03", at = "2026-03-04T12:00:00.000Z";
 const bill: Movement = { id: "bill", label: "Luz", amount: "600.45", currency: "ARS", period, kind: "expense", certainty: "confirmed" };
@@ -75,6 +75,60 @@ test("a joint rent payment preserves the total, even when the partial amount is 
   assert.equal(draft.changes.payments?.length, 1);
   assert.equal(draft.changes.payments?.[0]?.movementId, "rent");
   assert.ok("issue" in prepare(data, "pagué expensas MP"));
+});
+
+test("a rent receipt offers each compatible month once and allocates only its outstanding lines", () => {
+  const data = sample();
+  const housing = { leaseId: "home", joint: true } as const;
+  const rent = { ...bill, id: "rent", label: "Casa", amount: "500.00", housing: { ...housing, part: "rent" as const } };
+  const fees = { ...bill, id: "fees", amount: "100.00", housing: { ...housing, part: "fee" as const } };
+  data.movements.push({ ...rent, id: "next", period: "2026-04", amount: "700.00" }, fees, rent,
+    { ...bill, id: "legacy", period: "2026-02", group: "Alquiler", amount: "510.01" });
+  data.payments.push({ id: "paid", at, movementId: "fees", amount: "89.99", accountId: "wallet" });
+  const before = structuredClone(data);
+  const request = { amount: "510.01", currency: "ARS" as const, accountId: "bank", at };
+  let index = 0;
+  const options = pendingRentPayments(data, request, () => String(++index));
+  assert.deepEqual(options.map(o => [o.period, o.pending]), [
+    ["2026-02", "0.00"], ["2026-03", "0.00"], ["2026-04", "189.99"],
+  ]);
+  const payments = options[1]!.changes.payments!;
+  assert.deepEqual(payments.map(p => [p.movementId, p.amount]), [["fees", "10.01"], ["rent", "500.00"]]);
+  assert.ok(payments.every(p => p.at === at && p.accountId === "bank" && p.rent && p.groupId === payments[0]!.groupId));
+  assert.ok(options.every(o => !o.changes.movements));
+  assert.equal(options[2]!.changes.payments?.[0]?.amount, "510.01");
+  assert.deepEqual(data, before);
+  data.movements.push({ ...rent, id: "other", amount: "700.00", housing: { ...rent.housing, leaseId: "other" } });
+  assert.deepEqual(pendingRentPayments(data, request, () => String(++index)).map(o => o.period), ["2026-02", "2026-04"]);
+});
+
+test("a rent receipt cannot debit the wrong account or offer paid, uncertain or unrelated months", () => {
+  const data = sample();
+  const rent = { ...bill, id: "rent", label: "Alquiler" };
+  const request = { amount: "600.45", currency: "ARS" as const, accountId: "bank", at };
+  let index = 0;
+  const id = () => String(++index);
+  data.movements.push(rent);
+  assert.equal(pendingRentPayments(data, request, id).length, 1);
+  for (const change of [{ accountId: "usd" }, { accountId: "missing" }, { amount: "" }, { amount: "600.46" }, { amount: "0.00" }]) {
+    assert.deepEqual(pendingRentPayments(data, { ...request, ...change }, id), []);
+  }
+  data.accounts[1]!.archived = true;
+  assert.deepEqual(pendingRentPayments(data, request, id), []);
+  data.accounts[1]!.archived = false;
+  for (const change of [{ excluded: true }, { cancelled: true }, { certainty: "estimated" }, { amount: null, certainty: "unknown" },
+    { currency: "USD" }, { housing: { leaseId: "home", joint: false, part: "service" } }] as const) {
+    data.movements = [bill, { ...rent, ...change }];
+    assert.deepEqual(pendingRentPayments(data, request, id), []);
+  }
+  data.movements = [rent];
+  const payment = { id: "p", accountId: "wallet", at, movementId: "rent", amount: request.amount };
+  data.payments = [payment];
+  assert.deepEqual(pendingRentPayments(data, request, id), []);
+  data.payments = [{ ...payment, amount: "0.01", at: "2026-03-04T12:01:00.000Z" }];
+  assert.deepEqual(pendingRentPayments(data, request, id), []);
+  data.payments[0]!.reversed = true;
+  assert.equal(pendingRentPayments(data, request, id).length, 1);
 });
 
 test("only the bill is payable, never individual credit card lines or a different card", () => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { advanceMenu, receiptMenu, renderMenu, type PaymentDisplay } from "../src/telegram-receipt-menu.ts";
+import { advanceMenu, receiptMenu, renderMenu, rentMenu, type PaymentDisplay } from "../src/telegram-receipt-menu.ts";
 
 const payment = { id: "payment", movementId: "bill", accountId: "source", amount: "24000.00", at: "2026-03-14T01:35:00.000Z" };
 const names = { id: payment.id, account: "Mercado Pago", institution: "mercado-pago", type: "wallet", concept: "Luz" };
@@ -52,4 +52,57 @@ test("joint rent displays the whole payment without naming one of its components
   assert.match(page.reply_markup.inline_keyboard[0]![0]!.text, /Alquiler.*\$24\.000/);
   assert.match(page.text, /Alquiler conjunto · \$24\.000 · Mercado Pago/);
   assert.doesNotMatch(JSON.stringify(page), /Expensas|20\.000/);
+});
+
+function rentChoice(period: string, pending = "0,00") {
+  const common = { ...payment, rent: true, groupId: "group-" + period };
+  const payments = [
+    { ...common, id: "rent-" + period, movementId: "bill-" + period, amount: "20000.00" },
+    { ...common, id: "fee-" + period, movementId: "other-" + period, amount: "4000.00" },
+  ];
+  return { period, pending, command: { requestId: "private-" + period, revision: 1, changes: { payments } } };
+}
+
+test("a pending rent choice keeps just one month's joint debit and explicitly asks before registration", () => {
+  const choices = [rentChoice("2026-12"), rentChoice("2027-01", "3.450,25")];
+  const menu = rentMenu("Alquiler", choices, "ARS", "24.000,00", "Santander", "28/12/2026");
+  const list = renderMenu(menu, nonce);
+  assert.deepEqual(list.reply_markup.inline_keyboard.map(row => row[0]!.text),
+    ["12/2026 · $24.000 · Santander", "01/2027 · $24.000 · Santander", "Cancelar"]);
+  assert.match(list.text, /Diciembre de 2026 · Pago total/);
+  assert.match(list.text, /Enero de 2027 · Pago parcial · quedan ARS 3\.450,25/);
+  assert.doesNotMatch(JSON.stringify(list), /save:|Registrar pago/);
+  const selected = advanceMenu(menu, 1)!;
+  const option = selected.options[selected.selected!]!;
+  assert.deepEqual(option.command, choices[1]!.command);
+  assert.deepEqual(option.payments, [{ id: "rent-2027-01", movementId: "bill-2027-01" },
+    { id: "fee-2027-01", movementId: "other-2027-01" }]);
+  const review = renderMenu(selected, nonce);
+  assert.match(review.text, /ARS 24\.000,00 · Santander · 28\/12\/2026/);
+  assert.match(review.text, /Alquiler conjunto · 01\/2027\nPago parcial · quedan ARS 3\.450,25/);
+  assert.match(review.text, /PDF privado.*No se transfiere dinero/);
+  assert.doesNotMatch(review.text, /Pago total|Tu saldo queda igual/);
+  assert.deepEqual(review.reply_markup.inline_keyboard.flat().map(b => b.text), ["Registrar pago", "Cancelar", "Volver a elegir"]);
+  assert.equal(review.reply_markup.inline_keyboard[0]![0]!.callback_data, "save:" + nonce);
+  assert.doesNotMatch(JSON.stringify([list, review]), /private-|group-|bill-|other-|fee-|rent-|source|accountId|changes|revision/);
+  assert.equal(advanceMenu(selected, 0), undefined);
+  assert.deepEqual(advanceMenu(selected, "back"), menu);
+});
+
+test("month navigation preserves the indexed choice, currency, cents and full account in the review", () => {
+  const choices = Array.from({ length: 6 }, (_, i) => rentChoice("2027-0" + (i + 1)));
+  const menu = rentMenu("Alquiler", choices, "USD", "24.000,00", "Cuenta predeterminada", "15/06/2027");
+  assert.equal(advanceMenu(menu, 5), undefined);
+  assert.doesNotMatch(renderMenu(menu, nonce).text, /Junio/);
+  const next = advanceMenu(menu, "next")!;
+  const page = renderMenu(next, nonce);
+  assert.deepEqual(page.reply_markup.inline_keyboard[0], [{ text: "06/2027 · US$24.000 · Predet.", callback_data: "pick:" + nonce + ":5" }]);
+  assert.equal(advanceMenu(next, 4), undefined);
+  assert.equal(advanceMenu(next, "next"), undefined);
+  assert.deepEqual(advanceMenu(next, "prev"), menu);
+  const choice = advanceMenu(next, 5)!;
+  assert.deepEqual(advanceMenu(choice, "back"), next);
+  const review = renderMenu(choice, nonce);
+  assert.match(review.text, /USD 24\.000,00 · Cuenta predeterminada/);
+  assert.match(review.text, /06\/2027\nPago total/);
 });

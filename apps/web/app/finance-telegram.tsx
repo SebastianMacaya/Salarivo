@@ -133,9 +133,10 @@ export function FinanceTelegram({ api }: Props) {
           <h3>Fotos de tickets y comprobantes</h3>
           {state.photos && state.phone !== 'required' && <p role="status">Fotos activadas. Si ya registraste el pago, enviá la <strong>foto sin texto</strong>. Si hay varios pagos posibles, elegí uno con los botones del chat. Revisalo y tocá <strong>Adjuntar comprobante</strong>. Tu saldo queda igual.</p>}
           {state.photos && <>
+            <p>También podés mandar la foto sola si el comprobante indica <strong>alquiler</strong>. Si todavía no registraste el pago, elegí el mes cuando haya varios pendientes compatibles. Revisá la cuenta y el importe antes de tocar <strong>Registrar pago</strong>.</p>
             <p>Tenés 10 minutos para confirmar. Con <strong>Volver a elegir</strong> podés cambiar de pago sin reenviar la foto.</p>
             <p>El bot compara destinatario, importe, moneda y fecha. Sin fecha legible busca en los últimos 31 días. Para precisar el pago, escribí <strong>Comprobante de luz</strong> en la foto y agregá el período si hace falta.</p>
-            <p>Para un gasto nuevo, escribí <strong>merienda MP</strong>. Para un pendiente, <strong>pagué luz MP</strong>. Si omitís la cuenta, se usa la predeterminada cuando existe.</p>
+            <p>Para un gasto nuevo, escribí <strong>merienda MP</strong>. Para un pendiente, <strong>pagué luz MP</strong>. Si omitís la cuenta de un pago y el bot reconoce Santander, busca una cuenta de ese banco en la moneda del comprobante. Si no reconoce el banco, propone la predeterminada cuando existe.</p>
           </>}
           {!state.photos && !state.activationPending && !configure && <p>Cargá el importe desde una foto. Para activar esta opción vas a confirmar tu número en el chat.</p>}
           {(configure || state.photos) && <>

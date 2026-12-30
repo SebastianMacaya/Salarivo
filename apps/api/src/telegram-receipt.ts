@@ -116,6 +116,7 @@ function receiptClues(lines: string[]) {
   const dates = new Set<string>();
   const recipients: string[] = [], headings: string[] = [];
   let ambiguous = false, paymentDocument = false, sender = false;
+  let rentConcept = false, paymentEvidence = false;
   for (const [i, line] of lines.entries()) {
     const date = paymentDate.exec(line);
     if (date) {
@@ -126,11 +127,16 @@ function receiptClues(lines: string[]) {
       continue;
     }
     if (paid.test(line) || /\b(?:TRANSFERENCIA|TRANSFERISTE|PAGASTE|PAGADO)\b/.test(line)) paymentDocument = true;
+    if (paid.test(line) || debited.test(line) || /^(?:PAGASTE|TRANSFERISTE)\b/.test(line)) paymentEvidence = true;
     if (/^(?:DE|DESDE|ORIGEN|REMITENTE|CLIENTE|TITULAR|PAGADOR|PAGASTE CON|CON|MEDIO DE PAGO|FORMA DE PAGO|TARJETA|VISA|MASTERCARD|CUENTA)\b/.test(line)) sender = true;
     if (i > 60) continue;
     const prefix = payee.exec(line);
     const name = prefix ? line.slice(prefix[0].length) || lines[i + 1] : line;
     if (!name || name.length > 160 || /@|\b(?:CUIL|DNI|CUIT|CBU|CVU|ALIAS|CUENTA|CLIENTE|TITULAR|DOMICILIO|FECHA|DIRECCION|TELEFONO|OPERACION)\b/.test(name)) continue;
+    // Opening a new debit requires an explicit rent concept on a payment document.
+    // A landlord's name, a rental business or the amount alone cannot authorize this path.
+    if (prefix && /^(?:CONCEPTO|SERVICIO|MOTIVO)\b/.test(line) &&
+      /^ALQUILER(?:ES)?(?: DE (?:VIVIENDA|CASA|DEPARTAMENTO))?(?: [0-9]{1,2}[/.-][0-9]{4})?$/.test(name)) rentConcept = true;
     if (prefix) recipients.push(name);
     else if (!sender && i < 4 && !paid.test(line) && !total.test(line)) headings.push(name);
   }
@@ -139,6 +145,7 @@ function receiptClues(lines: string[]) {
   const date = dates.values().next().value;
   return {
     ...(date && { date }), ambiguous: ambiguous || dates.size > 1 || tags.size > 1, paymentDocument,
+    rent: rentConcept && paymentEvidence,
     match(value: string) {
       const words = nameWords(value);
       if (!words.length) return;

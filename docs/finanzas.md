@@ -49,12 +49,17 @@ Enviá una foto clara por vez, como foto de Telegram, con el total visible. Revi
 | Qué querés hacer | Pie de foto | Confirmación |
 | --- | --- | --- |
 | Buscar un pago registrado y adjuntarle la foto | Dejalo vacío | **Adjuntar comprobante** |
+| Registrar un alquiler pendiente cuando el concepto de la transferencia dice «Alquiler» o «Alquileres» | Dejalo vacío | Elegí un mes si hay varios y tocá **Registrar pago** |
 | Cargar un gasto nuevo con su ticket | `merienda MP` | **Guardar** |
 | Registrar un pago y adjuntar el comprobante | `Pagué luz MP` | **Registrar pago** |
 | Pagar el alquiler conjunto de un mes específico | `Pago alquiler 03/2027` | **Registrar pago** |
 | Adjuntar a un pago ya registrado sin cambiar el saldo | `Comprobante de luz` | **Adjuntar comprobante** |
 
-En las transferencias de Santander, el bot reconoce «Importe debitado». Si identifica al banco en el encabezado y omitís la cuenta en el pie, te propone la única cuenta activa de Santander en esa moneda. Si hay varias o falta la cuenta, te pide que la indiques. Revisá el mes antes de confirmar, sobre todo si pagaste por adelantado. En una foto sin texto, «Alquileres» y «Fecha de ejecución» ayudan a encontrar el pago registrado.
+En las transferencias de Santander, el bot reconoce «Importe debitado». Si identifica al banco en el encabezado y omitís la cuenta en el pie, te propone la única cuenta activa de Santander en esa moneda. Si hay varias o falta la cuenta, te pide que la indiques.
+
+**Alquiler con la foto sola.** El bot busca primero un pago registrado. Si lo encuentra, te ofrece adjuntar la foto o te avisa que ya tiene comprobante. Si reconoce un pago de alquiler sin registrar, busca los meses con importes confirmados que admiten el pago completo o parcial. Si hay varios, cada botón muestra mes y año, importe y cuenta. Si hay uno, pasás directamente a la revisión. Un mes con dos viviendas compatibles requiere revisión en Salarivo.
+
+Revisá el mes, el origen y cuánto quedará pendiente. La fecha de ejecución leída corresponde al día del pago, aunque pagues por adelantado. Se usa la hora del mensaje y, si falta la fecha, también el día del mensaje. **Volver a elegir** conserva la foto. Solo **Registrar pago** registra el mes elegido y adjunta un único comprobante al pago conjunto. Si el concepto es poco claro, usá `Pago alquiler MM/AAAA` como pie de foto.
 
 Con la **foto sin texto**, el bot compara el destino, el importe y la moneda con pagos de tu libro. Si lee una fecha, busca ese día de pago, aunque corresponda a una factura de otro mes. Sin fecha busca en los últimos 31 días. Si no identifica el destino, podés reenviar la foto indicando el gasto. Un ticket de compra reconocido sin un pago coincidente puede ofrecer **Guardar** como gasto nuevo. Elegí **Cancelar** si ya lo registraste.
 

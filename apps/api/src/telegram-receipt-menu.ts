@@ -6,13 +6,16 @@ export type MenuAction = "next" | "prev" | "back" | number;
 export type PaymentDisplay = {
   id: string; type: string | null; concept: string | null; account: string | null; institution: string | null;
 };
-type Option = { date: string; time: string; detail: string; button: string; payments: PaymentProof["payments"] };
+type RentChoice = { period: string; pending: string; command: NonNullable<PaymentProof["command"]> };
+type Option = { detail: string; button: string; payments: PaymentProof["payments"] } &
+  ({ command?: never; date: string; time: string } | { command: RentChoice["command"]; cycle: string; month: string });
 export type ReceiptMenu = {
   heading: string; options: Option[]; start: number; selected: number | null;
 };
 const pageSize = 5;
 const time = new Intl.DateTimeFormat("es-AR", { timeZone: "America/Argentina/Buenos_Aires",
   hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const rentMonth = new Intl.DateTimeFormat("es-AR", { timeZone: "UTC", month: "long", year: "numeric" });
 const sources = new Map([["bank", "Banco"], ["wallet", "Billetera"], ["cash", "Efectivo"], ["investment", "Inversión"]]);
 const segments = new Intl.Segmenter("es", { granularity: "grapheme" });
 const letters = (text: string) => Array.from(segments.segment(text), part => part.segment);
@@ -41,10 +44,14 @@ function choiceText(index: number, concept: string, total: string, account: stri
   return prefix + compact(left, leftRoom) + " · " + total + " · " + compact(right, room - Math.min(leftRoom, left.length));
 }
 
+function buttonTotal(currency: Currency, amount: string) {
+  return (currency === "ARS" ? "$" : "US$") + amount.replace(/,00$/, "");
+}
+
 export function receiptMenu(heading: string, matches: ReceiptMatch[], display: Map<string, PaymentDisplay>,
   currency: Currency, amount: string): ReceiptMenu {
   // Each candidate matches this exact receipt total, including joint rent and partial payments.
-  const total = (currency === "ARS" ? "$" : "US$") + amount.replace(/,00$/, "");
+  const total = buttonTotal(currency, amount);
   const options = matches.map(({ payments, period, hint }, index) => {
     const first = payments[0]!;
     const names = display.get(first.id);
@@ -65,6 +72,26 @@ export function receiptMenu(heading: string, matches: ReceiptMatch[], display: M
   return { heading, options, start: 0, selected: null };
 }
 
+// The payment date is shared by all choices. Each month carries its own
+// server-side allocation, distinct from a receipt for an existing payment.
+export function rentMenu(heading: string, choices: RentChoice[], currency: Currency, amount: string,
+  source: string, date: string): ReceiptMenu {
+  const total = buttonTotal(currency, amount);
+  const account = letters(source === "Cuenta predeterminada" ? "Predet." : source);
+  const options = choices.map(({ period, pending, command }) => {
+    const cycle = period.split("-").reverse().join("/");
+    const prefix = cycle + " · " + total + " · ";
+    const month = rentMonth.format(new Date(period + "-01T00:00:00Z"));
+    return {
+      cycle, month: month[0]!.toUpperCase() + month.slice(1),
+      button: prefix + compact(account, 34 - prefix.length),
+      detail: pending === "0,00" ? "Pago total" : "Pago parcial · quedan " + currency + " " + pending,
+      command, payments: command.changes.payments!.map(({ id, movementId }) => ({ id, movementId })),
+    };
+  });
+  return { heading: heading + "\n" + [currency + " " + amount, source, date].join(" · "), options, start: 0, selected: null };
+}
+
 // Ignore forged navigation and indices outside the page actually shown.
 export function advanceMenu(menu: ReceiptMenu, action: MenuAction): ReceiptMenu | undefined {
   const { start, options, selected } = menu;
@@ -82,10 +109,15 @@ export function renderMenu(menu: ReceiptMenu, nonce: string) {
   const cancel = button("Cancelar", "cancel");
   if (selected !== null) {
     const choice = options[selected]!;
+    const prompt = choice.command
+      ? "Alquiler conjunto · " + choice.cycle + "\n" + choice.detail +
+        "\n¿Registrás el pago de este mes y adjuntás la foto como PDF privado? No se transfiere dinero."
+      : "Elegiste el pago " + (selected + 1) + " del " + choice.date + " a las " + choice.time +
+        "\n" + choice.detail + "\n¿Adjuntás la foto como PDF privado a este pago? Tu saldo queda igual.";
+    const save = button(choice.command ? "Registrar pago" : "Adjuntar comprobante", "save");
     return {
-      text: heading + "\nElegiste el pago " + (selected + 1) + " del " + choice.date + " a las " + choice.time +
-        "\n" + choice.detail + "\n¿Adjuntás la foto como PDF privado a este pago? Tu saldo queda igual.",
-      reply_markup: { inline_keyboard: [[button("Adjuntar comprobante", "save"), cancel], [button("Volver a elegir", "back")]] },
+      text: heading + "\n" + prompt,
+      reply_markup: { inline_keyboard: [[save, cancel], [button("Volver a elegir", "back")]] },
     };
   }
   const page = options.slice(start, start + pageSize);
@@ -98,9 +130,13 @@ export function renderMenu(menu: ReceiptMenu, nonce: string) {
   if (start + pageSize < options.length) nav.push(button("Siguiente", "next"));
   if (nav.length) rows.push(nav);
   rows.push([cancel]);
+  const rent = !!page[0]?.command;
+  const question = rent ? "¿A qué mes corresponde el alquiler? Elegí uno para revisarlo."
+    : "Encontré " + options.length + " pagos posibles. Elegí uno para revisarlo.";
+  const list = page.map((o, i) => o.command ? o.month + " · " + o.detail :
+    (start + i + 1) + ". " + o.date + " · " + o.time + "\n" + o.detail).join(rent ? "\n" : "\n\n");
   return {
-    text: heading + "\nEncontré " + options.length + " pagos posibles. Elegí uno para revisarlo.\n\n" +
-      page.map((o, i) => (start + i + 1) + ". " + o.date + " · " + o.time + "\n" + o.detail).join("\n\n") +
+    text: heading + "\n" + question + "\n\n" + list +
       "\n\nTenés 10 minutos desde la primera propuesta. Si no los distinguís, cancelá y revisalos en Salarivo.",
     reply_markup: { inline_keyboard: rows },
   };
