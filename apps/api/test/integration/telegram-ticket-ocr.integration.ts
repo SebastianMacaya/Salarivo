@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
+import { crc32, deflateSync, inflateSync } from "node:zlib";
 import { Pool } from "pg";
 import { confirmTicketAmount, ticketPage } from "../../src/telegram-amount.ts";
 import { protectToken } from "../../src/telegram-photos.ts";
@@ -30,7 +31,17 @@ async function syntheticCrop() {
     return null;
   });
   assert.ok(crop);
+  assert.ok(crop.length >= 1024);
   return crop;
+}
+
+// Preserve the dimensions and pixels of the valid PNG. Only its compressed size changes.
+function compactCrop(crop: Buffer) {
+  const packed = deflateSync(inflateSync(crop.subarray(41, -16)), { level: 9 });
+  const png = Buffer.concat([crop.subarray(0, 41), packed, crop.subarray(-16)]);
+  png.writeUInt32BE(packed.length, 33);
+  png.writeUInt32BE(crc32(png.subarray(37, -16)), png.length - 16);
+  return png;
 }
 
 test("ticket OCR sends only the opted-in crop, charges once and removes the temporary job", { timeout: 60_000 }, async t => {
@@ -91,6 +102,9 @@ test("ticket OCR sends only the opted-in crop, charges once and removes the temp
     assert.equal(await submitTicketCrop({ ...job, binding: randomBytes(32) }, crop), null);
     assert.equal(await submitTicketCrop({ ...job, box: randomBytes(box.length) }, crop), null);
     assert.equal(await submitTicketCrop(job, Buffer.alloc(65537)), null);
+    const small = compactCrop(crop);
+    assert.ok(small.length < 1024);
+    assert.equal(await submitTicketCrop(job, small), null);
     const wrongSize = Buffer.from(crop);
     wrongSize.writeUInt32BE(35, 16);
     assert.equal(await submitTicketCrop(job, wrongSize), null);

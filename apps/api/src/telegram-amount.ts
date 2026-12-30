@@ -100,8 +100,13 @@ function digitsPng(pixels: Buffer, stride: number, { word, digits }: Candidate) 
   header.writeUInt32BE(row - 1, 0);
   header.writeUInt32BE(height + 2 * margin, 4);
   header[8] = 8; // 8-bit grayscale, no ancillary chunks.
-  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), pngChunk("IHDR", header),
-    pngChunk("IDAT", deflateSync(mask)), pngChunk("IEND", Buffer.alloc(0))]);
+  // The live service rejected a valid 929-byte mask. Keep the same pixels and
+  // avoid sub-KiB files by changing only compression, never adding receipt data.
+  let image = deflateSync(mask, { level: 1 });
+  if (image.length + 57 < 1024) image = deflateSync(mask, { level: 0 });
+  const png = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), pngChunk("IHDR", header),
+    pngChunk("IDAT", image), pngChunk("IEND", Buffer.alloc(0))]);
+  return png.length >= 1024 ? png : null;
 }
 
 export async function confirmTicketAmount(first: TicketPage, second: TicketPage, pixels: Buffer, width: number,
@@ -115,7 +120,8 @@ export async function confirmTicketAmount(first: TicketPage, second: TicketPage,
   try {
     const response = await fallback(png);
     if (!response || response.length > 48) return null;
-    const value = response.trim();
+    // GLM-OCR sometimes marks a standalone number as a Markdown heading.
+    const value = response.trim().replace(/^#{1,6}[ \t]+/, "");
     if (!value || !/^(?:0|[1-9]\d{0,5})[.,]\d{2}$/.test(value) || value.replace(/[.,]/g, "") !== a.digits) return null;
     return value;
   } finally { png.fill(0); }

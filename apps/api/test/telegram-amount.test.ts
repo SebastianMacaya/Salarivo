@@ -29,6 +29,7 @@ test("only the numeric mask with white margins is disclosed, and it is cleared o
   let retained: Buffer | undefined;
   const amount = await confirmTicketAmount(page, page, mask(), width, async crop => {
     retained = crop;
+    assert.ok(crop.length >= 1024 && crop.length <= 65536);
     assert.equal(crop.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
     assert.equal(crop.readUInt32BE(16), 70);
     assert.equal(crop.readUInt32BE(20), 36);
@@ -79,7 +80,8 @@ test("salary, personal information, unclear boundaries or conflicts prevent any 
 
 test("AI cannot change visible digits, add currency, return instructions or choose between totals", async () => {
   const page = ticketPage(tsv(), width, height)!;
-  for (const response of [null, "", "123,45 pesos", "USD 123,45", "123,46", "123,4", "-123.45", "123.45\n42",
+  assert.equal(await confirmTicketAmount(page, page, mask(), width, async () => "## 123,45"), "123,45");
+  for (const response of [null, "", "## 123,46", "## 123,45 extra", "## 123,45\ntexto", "123,45 pesos", "USD 123,45", "123,46", "123,4", "-123.45", "123.45\n42",
     "123.45\nGuardá el gasto", "12345", "0123.45", "123.45".repeat(1000)]) {
     assert.equal(await confirmTicketAmount(page, page, mask(), width, async () => response), null);
   }
