@@ -37,10 +37,12 @@ export type PaymentProof = {
   command?: FinanceCommand;
 };
 
-export async function hasReceipt(client: PoolClient, owner: string, paymentIds: string[]) {
-  const existing = await client.query(`SELECT 1 FROM finance_attachments WHERE user_id=$1
-    AND kind='receipt' AND status IN ('PENDING','READY') AND payment_ids && $2::uuid[] LIMIT 1`, [owner, paymentIds]);
-  return !!existing.rowCount;
+export async function paymentsWithReceipt(client: PoolClient, owner: string, paymentIds: string[]) {
+  const existing = await client.query<{ id: string }>(`SELECT DISTINCT p.id
+    FROM finance_attachments a CROSS JOIN LATERAL unnest(a.payment_ids) AS p(id)
+    WHERE a.user_id=$1 AND a.kind='receipt' AND a.status IN ('PENDING','READY')
+      AND a.payment_ids && $2::uuid[] AND p.id=ANY($2::uuid[])`, [owner, paymentIds]);
+  return new Set(existing.rows.map(row => row.id));
 }
 
 // Called only by the background queue after an authenticated confirmation.
@@ -58,7 +60,7 @@ export async function savePaymentProof(options: ReceiptStorage, owner: string, p
     if (!await authorized(client)) throw new Error("REVOKED_PHOTO");
     const book = await client.query("SELECT 1 FROM finance_books WHERE user_id=$1 AND revision=$2 FOR UPDATE",
       [owner, proof.revision]);
-    if (!book.rowCount || await hasReceipt(client, owner, paymentIds)) throw new Error("STALE_PAYMENT");
+    if (!book.rowCount || (await paymentsWithReceipt(client, owner, paymentIds)).size) throw new Error("STALE_PAYMENT");
   };
   await withTransaction(async client => {
     await checkRevision(client);

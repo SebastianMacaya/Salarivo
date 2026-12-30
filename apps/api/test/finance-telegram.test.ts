@@ -25,6 +25,13 @@ test("Telegram buttons must be attached to the paired bot's own private message"
   const action = { id: "synthetic-query", data: "save:" + "x".repeat(22), from: sender, message: preview };
   const read = (patch: object) => readTelegramEvent({ update_id: 1, callback_query: { ...action, ...patch } }, "101");
   assert.equal(read({})?.kind, "button");
+  const nonce = "x".repeat(22);
+  for (const data of ["pick:" + nonce + ":0", "pick:" + nonce + ":999", "next:" + nonce, "prev:" + nonce, "back:" + nonce]) {
+    assert.equal(read({ data, message: { ...preview, edit_date: date } })?.kind, "button");
+  }
+  for (const suffix of ["", "00", "1000", "-1", "1.0", "1:1", "1 "]) {
+    assert.equal(read({ data: "pick:" + nonce + ":" + suffix }), null);
+  }
   for (const patch of [
     { message }, { message: { ...preview, from: { ...bot, id: 102 } } }, { from: bot },
     { data: "save:" }, { data: action.data + "x" }, { id: null }, { message: null },

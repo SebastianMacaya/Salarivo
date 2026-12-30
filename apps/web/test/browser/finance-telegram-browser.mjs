@@ -106,6 +106,7 @@ export async function telegramChecks({ browser, visit, click, change, panel, lay
   await click('Verificar conexión');
   await browser.waitFor(page + '.innerText.includes("Fotos activadas")');
   assert.match(await browser.evaluate(page + '.innerText'), /foto sin texto.*Adjuntar comprobante.*Tu saldo queda igual/);
+  assert.match(await browser.evaluate(page + '.innerText'), /Volver a elegir.*sin reenviar la foto/);
   assert.match(await browser.evaluate(page + '.innerText'), /últimos 31 días/);
   assert.match(await browser.evaluate(page + '.innerText'), /Comprobante de luz/);
   assert.match(await browser.evaluate(page + '.innerText'), /revisión de seguridad.*Adjuntos.*Si cancelás, Salarivo descarta la foto/);

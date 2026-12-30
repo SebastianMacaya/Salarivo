@@ -1,13 +1,14 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { currentLegalAcknowledgementsSql, pool, withTransaction, type PoolClient } from "@salarivo/database";
 import { buenosAiresDate, emptyFinance, financialPeriod, initialRecordLimit, parseQuickExpense, parseQuickPayment,
-  quickPayment, receiptPayments, suggestCategory, suggestReceiptPayment, type FinanceChanges, type Payment } from "@salarivo/finance";
+  quickPayment, receiptPayments, suggestCategory, suggestReceiptPayments, type FinanceChanges } from "@salarivo/finance";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { submitTicketCrop } from "./telegram-ticket-ocr.ts";
 import { readTelegramReceipt } from "./telegram-receipt.ts";
+import { advanceMenu, receiptMenu, renderMenu, type MenuAction, type ReceiptMatch, type ReceiptMenu } from "./telegram-receipt-menu.ts";
 import { botToken, object, openPhotoToken, protectToken, selectPhoto, telegramClient, TelegramPhotoQueue, type Photo } from "./telegram-photos.ts";
 import { financeOwnerGuard, saveBook } from "./finance-routes.ts";
-import { hasReceipt, savePaymentProof, type PaymentProof, type ReceiptStorage } from "./finance-attachments.ts";
+import { paymentsWithReceipt, savePaymentProof, type PaymentProof, type ReceiptStorage } from "./finance-attachments.ts";
 import { FinanceError, parseCommand, type FinanceCommand } from "./finance-validation.ts";
 
 const path = "/api/v1/finance/telegram";
@@ -23,6 +24,7 @@ type Options = Parameters<typeof financeOwnerGuard>[0] & {
 type Receipt = NonNullable<Awaited<ReturnType<typeof readTelegramReceipt>>>;
 type PhotoInput = Receipt & { file: Photo; digest: Buffer };
 type Proof = PaymentProof & Pick<PhotoInput, "file" | "digest">;
+type Picker = Pick<Proof, "file" | "digest" | "revision"> & { menu: ReceiptMenu; message?: number };
 const id = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 
 async function validateBot(token: string, options: Options) {
@@ -71,7 +73,7 @@ type Event = { chat: number; message: number; at: number } & (
   | { kind: "message"; text: string }
   | { kind: "contact"; phone: string }
   | { kind: "photo"; file: Photo | null; text: string }
-  | { kind: "button"; queryId: string; nonce: string; save: boolean }
+  | { kind: "button"; queryId: string; nonce: string; edited: boolean; action: "save" | "cancel" | MenuAction }
 );
 
 export function readTelegramEvent(input: unknown, botId: string): Event | null {
@@ -81,7 +83,7 @@ export function readTelegramEvent(input: unknown, botId: string): Event | null {
   const msg = callback ? callback.message : input.message;
   if (!object(msg) || !id(msg.message_id) || !id(msg.date) || !object(msg.chat) || msg.chat.type !== "private"
     || !id(msg.chat.id) || !object(msg.from) || msg.forward_origin || msg.forward_date || msg.via_bot
-    || msg.sender_chat || msg.business_connection_id || msg.edit_date || msg.is_automatic_forward) return null;
+    || msg.sender_chat || msg.business_connection_id || (!callback && msg.edit_date) || msg.is_automatic_forward) return null;
   const from = callback ? callback.from : msg.from;
   if (!object(from) || from.is_bot !== false || from.id !== msg.chat.id) return null;
   const base = { chat: msg.chat.id, message: msg.message_id, at: msg.date * 1000 };
@@ -102,12 +104,17 @@ export function readTelegramEvent(input: unknown, botId: string): Event | null {
   }
   if (msg.from.is_bot !== true || String(msg.from.id) !== botId || typeof callback.id !== "string"
     || !/^[A-Za-z0-9_-]{1,128}$/.test(callback.id) || typeof callback.data !== "string") return null;
-  const action = /^(save|cancel):([a-zA-Z0-9_-]{22})$/.exec(callback.data);
-  return action ? { ...base, kind: "button", queryId: callback.id, save: action[1] === "save", nonce: action[2]! } : null;
+  const [action, nonce, index, extra] = callback.data.split(":", 4);
+  if (!nonce || !/^[a-zA-Z0-9_-]{22}$/.test(nonce) || extra !== undefined) return null;
+  const button = { ...base, kind: "button" as const, queryId: callback.id, edited: !!msg.edit_date, nonce };
+  if (action === "pick" && index && /^(0|[1-9]\d{0,2})$/.test(index)) return { ...button, action: Number(index) };
+  if (index !== undefined) return null;
+  if (action === "save" || action === "cancel" || action === "next" || action === "prev" || action === "back") return { ...button, action };
+  return null;
 }
 
 type Draft = { binding: string; expires: number; payment: boolean } &
-  ({ photo: Proof } | { photo?: never; command: FinanceCommand });
+  ({ photo: Proof | Picker } | { photo?: never; command: FinanceCommand });
 type State = {
   drafts: Map<string, Draft>;
   pending: Map<string, { token: Buffer; expires: number }>;
@@ -148,7 +155,7 @@ async function identifyReceipt(client: PoolClient, owner: string, receipt: Recei
       AND m.payload->>'currency'=$5 AND m.payload->>'kind' IN ('expense','statement','loan')
     LIMIT $6`, [owner, new Date(from).toISOString(), new Date(to).toISOString(), amount, currency, initialRecordLimit + 1]);
   if (records.rows.length > initialRecordLimit) return "review";
-  const result = suggestReceiptPayment({
+  const result = suggestReceiptPayments({
     payments: records.rows.map(r => ({ ...r.payload, id: r.id })),
     movements: records.rows.map(r => ({ ...r.movement, id: r.movement_id })),
   }, { currency, amount, at: instant, ...(clues.date && { date: clues.date }) }, clues.match);
@@ -188,20 +195,38 @@ async function preview(client: PoolClient, owner: string, event: Event & { kind:
       ]] },
     };
   }
-  async function attach(existing: Payment[], description: string, cycle: string, { currency, amount }: Receipt) {
-    if (await hasReceipt(client, owner, existing.map(p => p.id))) {
-      return say(chat, "El pago ya tiene un comprobante. Podés revisarlo en Salarivo. No se guardó otra copia.");
+  async function attach(matches: ReceiptMatch[], photo: PhotoInput) {
+    const ids = matches.flatMap(m => m.payments.map(p => p.id));
+    if (ids.length > initialRecordLimit) return say(chat, "Hay demasiadas coincidencias. Revisá el pago en Salarivo.");
+    const covered = await paymentsWithReceipt(client, owner, ids);
+    const available = matches.filter(m => m.payments.every(p => !covered.has(p.id)));
+    if (!available.length) {
+      return say(chat, (matches.length === 1 ? "El pago ya tiene un comprobante." : "Todos esos pagos ya tienen comprobante.") +
+        " No se guardó otra copia.");
     }
-    return offer(description + " · " + month(cycle) + "\n" + currency + " " + shown(amount) +
-      " · Pago del " + buenosAiresDate(existing[0]!.at).split("-").reverse().join("/") +
-      "\n¿Adjuntás la foto a este pago ya registrado? Tu saldo queda igual.", "attach", undefined, existing);
+    const total = photo.currency + " " + shown(photo.amount);
+    if (available.length === 1) {
+      const { payments, period, hint } = available[0]!;
+      return offer((text ? "" : "Pago sugerido · ") + hint + " · " + month(period) + "\n" + total +
+        " · Pago del " + buenosAiresDate(payments[0]!.at).split("-").reverse().join("/") +
+        "\n¿Adjuntás la foto a este pago ya registrado? Tu saldo queda igual.", "attach", undefined, payments);
+    }
+    available.sort((a, b) => b.payments[0]!.at.localeCompare(a.payments[0]!.at));
+    const sources = await client.query<{ id: string; type: string }>(`SELECT id, payload->>'type' AS type
+      FROM finance_records WHERE user_id=$1 AND current_version AND collection='accounts' AND id=ANY($2::uuid[])`,
+      [owner, [...new Set(available.map(m => m.payments[0]!.accountId))]]);
+    const menu = receiptMenu(photoNote + total, available, new Map(sources.rows.map(a => [a.id, a.type])));
+    const nonce = randomBytes(16).toString("base64url");
+    const picker: Picker = { revision, file: photo.file, digest: photo.digest, menu };
+    drafts.set(nonce, { binding, payment: true, expires: Date.now() + ttl, photo: picker });
+    return { picker, nonce, message: { chat_id: chat, ...renderMenu(menu, nonce) } };
   }
   if (receipt && !text) {
     const suggestion = await identifyReceipt(client, owner, receipt, instant);
     if (suggestion === "review") return say(chat, "Leí " + receipt.currency + " " + shown(receipt.amount) +
       ". No pude identificar un único pago. Reenviá la foto con «Comprobante de» y el nombre del gasto, por ejemplo «Comprobante de luz». " +
       "Podés agregar el período MM/AAAA. Para un gasto nuevo, escribí «merienda MP» en la foto. No se guardó nada.");
-    if (suggestion) return attach(suggestion.payments, "Pago sugerido · " + suggestion.hint, suggestion.period, receipt);
+    if (suggestion) return attach(suggestion, receipt);
   }
   const data = emptyFinance();
   const rows = await client.query(`SELECT collection, id, payload FROM finance_records WHERE user_id = $1
@@ -266,9 +291,9 @@ async function preview(client: PoolClient, owner: string, event: Event & { kind:
     if (attachOnly && receipt) {
       const existing = receiptPayments(data, { label, period, currency, amount: receipt.amount, at: instant,
         ...(parsed.accountId && { accountId: parsed.accountId }) });
-      if (!existing) return say(chat, "No encontré un único pago por ese importe en " + month(period) +
+      if (!existing.length) return say(chat, "No encontré un pago por ese importe en " + month(period) +
         ". Revisá el nombre y el período o adjuntá el comprobante desde Salarivo. No se registró otro pago.");
-      return attach(existing, label, period, receipt);
+      return attach(existing.map(payments => ({ payments, period, hint: payments[0]!.rent ? "Alquiler conjunto" : label })), receipt);
     }
     if (!account) return say(chat, proofHelp);
     const result = quickPayment(data, { label, period, currency, accountId: account.id, at: instant,
@@ -377,7 +402,17 @@ async function processPhoto(job: PhotoWork, options: Options, state: State, log:
     }
     return preview(client, owner, event, digest.toString("hex"), state.drafts, true, receipt, assisted);
   });
-  if (result) {
+  if (result && "picker" in result) {
+    // Only the public message goes to Telegram. Bind every menu action to its original bot message.
+    try {
+      const sent = await bot.call("sendMessage", result.message);
+      if (object(sent) && id(sent.message_id) && object(sent.chat) && sent.chat.id === event.chat) {
+        result.picker.message = sent.message_id;
+      }
+    } finally {
+      if (!result.picker.message) state.drafts.delete(result.nonce);
+    }
+  } else if (result) {
     const { method: _method, ...message } = result;
     await bot.call("sendMessage", message);
   }
@@ -445,27 +480,51 @@ async function receive(client: PoolClient, secret: string, body: unknown, state:
   }
   if (event.kind === "message") {
     if (link.photo_token && event.text === "/help") {
-      return say(event.chat, help + "\nEnviá la foto sola para que te sugiera un pago ya registrado. «Comprobante de luz» precisa cuál. «Pagué luz MP» registra el pago y adjunta la foto. Revisá el total antes de confirmar.");
+      return say(event.chat, help + "\nEnviá la foto sola para buscar un pago registrado. Si hay varios, elegí uno con los botones y tocá «Adjuntar comprobante». «Comprobante de luz» precisa cuál. «Pagué luz MP» registra el pago y adjunta la foto. Revisá el total antes de confirmar.");
     }
     return preview(client, owner, event, binding, drafts, link.verified);
   }
   const draft = drafts.get(event.nonce);
+  const expired = { method: "answerCallbackQuery", callback_query_id: event.queryId,
+    text: "El botón venció o ya se usó. Revisá el último mensaje del bot." };
   if (!draft || draft.binding !== binding || (draft.photo && !link.photo_token)
-    || ((draft.photo || draft.payment) && !link.verified) || draft.expires <= Date.now()) {
-    return { method: "answerCallbackQuery", callback_query_id: event.queryId,
-      text: "El borrador venció o ya se procesó. Revisá tus movimientos antes de reenviarlo." };
-  }
-  // The link is locked for the whole transaction. A replay cannot consume the same button twice.
-  drafts.delete(event.nonce);
+    || ((draft.photo || draft.payment) && !link.verified) || draft.expires <= Date.now()
+    || (draft.photo && "menu" in draft.photo ? draft.photo.message !== event.message : event.edited)) return expired;
   const edit = (text: string) => ({ method: "editMessageText", chat_id: event.chat, message_id: event.message,
     text, reply_markup: { inline_keyboard: [] } });
-  if (!event.save) return edit(draft.photo ? "Cancelado. No se guardó la foto ni se modificó el pago." :
-    draft.payment ? "Cancelado. No se registró el pago." : "Cancelado. No se registró el gasto.");
+  // The binding lock serializes clicks. Replace the nonce without renewing the original expiry.
+  if (event.action === "cancel") {
+    drafts.delete(event.nonce);
+    return edit(draft.photo ? "Cancelado. No se guardó la foto ni se modificó el pago." :
+      draft.payment ? "Cancelado. No se registró el pago." : "Cancelado. No se registró el gasto.");
+  }
+  if (event.action !== "save") {
+    if (!draft.photo || !("menu" in draft.photo)) return expired;
+    const menu = advanceMenu(draft.photo.menu, event.action);
+    if (!menu) return expired;
+    const current = await client.query("SELECT 1 FROM finance_books WHERE user_id=$1 AND revision=$2 FOR SHARE",
+      [owner, draft.photo.revision]);
+    drafts.delete(event.nonce);
+    if (!current.rowCount || draft.expires <= Date.now()) {
+      return edit("La lista de pagos ya no está vigente. Revisá los pagos en Salarivo. No se guardó la foto.");
+    }
+    const nonce = randomBytes(16).toString("base64url");
+    drafts.set(nonce, { ...draft, photo: { ...draft.photo, menu } });
+    return { method: "editMessageText", chat_id: event.chat, message_id: event.message, ...renderMenu(menu, nonce) };
+  }
   if (draft.photo) {
-    schedule({ event, owner, box: link.photo_token, secret, proof: draft.photo, expires: draft.expires, payment: draft.payment });
+    let proof: Proof;
+    if ("menu" in draft.photo) {
+      const { file, digest, revision, menu } = draft.photo;
+      if (menu.selected === null) return expired;
+      proof = { file, digest, revision, payments: menu.options[menu.selected]!.payments };
+    } else proof = draft.photo;
+    drafts.delete(event.nonce);
+    schedule({ event, owner, box: link.photo_token, secret, proof, expires: draft.expires, payment: draft.payment });
     return { method: "answerCallbackQuery", callback_query_id: event.queryId,
       text: "Procesando el comprobante. Esperá la confirmación en este mensaje." };
   }
+  drafts.delete(event.nonce);
   try {
     const saved = await saveBook(client, owner, draft.command, false);
     if (!saved) return edit("Tus datos cambiaron. No se guardó. Revisá tus movimientos antes de reenviar el mensaje.");

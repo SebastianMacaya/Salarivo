@@ -62,19 +62,18 @@ function receiptGroups(payments: Payment[], request: Pick<Request, "amount" | "a
   return [...groups.values()].filter(group => group.reduce((sum, p) => sum + cents(p.amount), 0n) === cents(request.amount));
 }
 
-// A photo captioned "comprobante" can only point to an existing payment.
-export function receiptPayments(data: FinanceData, request: Omit<Request, "accountId"> & { accountId?: string }) {
-  if (!words(request.label) || !request.amount) return;
+// One option per matching payment, including all parts of a joint rent payment.
+export function receiptPayments(data: FinanceData, request: Omit<Request, "accountId"> & { accountId?: string }): Payment[][] {
+  if (!words(request.label) || !request.amount) return [];
   const { component, matches } = obligations(data, request);
-  if (component) return;
+  if (component) return [];
   const candidates = new Set(matches.flatMap(m => (m.rent?.items ?? m.rows).map(r => r.id)));
-  const result = receiptGroups(data.payments, request).filter(group => group.every(p => candidates.has(p.movementId)));
-  return result.length === 1 ? result[0] : undefined;
+  return receiptGroups(data.payments, request).filter(group => group.every(p => candidates.has(p.movementId)));
 }
 
 // A bare photo needs independent recipient evidence, even for a unique total.
 // The payment day can differ from the obligation's billing period.
-export function suggestReceiptPayment(data: Pick<FinanceData, "movements" | "payments">,
+export function suggestReceiptPayments(data: Pick<FinanceData, "movements" | "payments">,
   request: Pick<Request, "currency" | "amount" | "at"> & { date?: string },
   match: (name: string) => string | undefined) {
   const movements = new Map(data.movements.map(m => [m.id, m]));
@@ -99,7 +98,7 @@ export function suggestReceiptPayment(data: Pick<FinanceData, "movements" | "pay
     }
     return [];
   });
-  return found.length === 1 ? found[0]! : "review";
+  return found.length ? found : "review";
 }
 
 export function quickPayment(data: FinanceData, request: Request, id: () => string): Preview {

@@ -53,9 +53,11 @@ Enviá una foto clara por vez, como foto de Telegram, con el total visible. Revi
 | Registrar un pago y adjuntar el comprobante | `Pagué luz MP` | **Registrar pago** |
 | Adjuntar a un pago ya registrado sin cambiar el saldo | `Comprobante de luz` | **Adjuntar comprobante** |
 
-Con la **foto sin texto**, el bot compara el destino, el importe y la moneda con pagos de tu libro. Si lee una fecha, busca ese día de pago, aunque corresponda a una factura de otro mes. Sin fecha busca en los últimos 31 días. Revisá el pago sugerido antes de adjuntar. Si hay dudas, reenviá la foto indicando el gasto. Un ticket de compra reconocido sin un pago coincidente puede ofrecer **Guardar** como gasto nuevo. Elegí **Cancelar** si ya lo registraste.
+Con la **foto sin texto**, el bot compara el destino, el importe y la moneda con pagos de tu libro. Si lee una fecha, busca ese día de pago, aunque corresponda a una factura de otro mes. Sin fecha busca en los últimos 31 días. Si no identifica el destino, podés reenviar la foto indicando el gasto. Un ticket de compra reconocido sin un pago coincidente puede ofrecer **Guardar** como gasto nuevo. Elegí **Cancelar** si ya lo registraste.
 
-Con `Comprobante de luz` el bot busca una única coincidencia por nombre, moneda, importe y período del compromiso. Podés agregar la cuenta y el período, por ejemplo, `Comprobante de luz MP 11/2026`. Para un alquiler conjunto enviá la foto una sola vez. Si ya tiene un comprobante o hay varios pagos posibles, revisá el pago desde la web.
+Con `Comprobante de luz` el bot busca pagos por nombre, moneda, importe y período del compromiso. Podés agregar la cuenta y el período, por ejemplo, `Comprobante de luz MP 11/2026`. Para un alquiler conjunto enviá la foto una sola vez.
+
+Si hay **varios pagos posibles**, el chat muestra hasta cinco por página, del más reciente al más antiguo. Compará la fecha, la hora argentina, el período y, cuando se conoce, el tipo de cuenta. Tocá el botón del pago y después **Adjuntar comprobante**. Podés **Volver a elegir** sin reenviar la foto durante los diez minutos del borrador. Si no los distinguís, cancelá y revisalos en la web. Los pagos que ya tienen comprobante en revisión o disponible se omiten. Adjuntar no modifica tu saldo.
 
 Al confirmar, la foto se guarda como un PDF privado en **Adjuntos** del pago. La descarga se habilita una vez que pasa la revisión de seguridad. Si lo rechazan, revisá el archivo en la web sin volver a cargar el pago. **Cancelar** descarta el borrador. La conversación se gestiona por separado en Telegram.
 
