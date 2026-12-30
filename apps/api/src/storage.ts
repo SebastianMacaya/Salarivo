@@ -462,6 +462,19 @@ export function createStorage(config: ApiConfig) {
       return `documents/${createHash("sha256").update(sessionId).digest("hex")}.pdf`;
     },
 
+    // An internally generated receipt never gets a client upload URL.
+    async putReceipt(sessionId: string, incomingKey: string, pdf: Buffer) {
+      if (!incomingKey.startsWith("incoming/") || !pdf.length || pdf.length > config.maxFileBytes) {
+        throw new Error("INVALID_RECEIPT");
+      }
+      await internal.send(new PutObjectCommand({
+        Bucket: config.storageBucket, Key: incomingKey, Body: pdf, ContentLength: pdf.length,
+        ContentType: "application/pdf", Metadata: { "upload-session": sessionId }, IfNoneMatch: "*",
+        ...(config.storageProvider === "r2" && { StorageClass: R2_STORAGE_CLASS }),
+        ...(config.storageKmsKeyId && { ServerSideEncryption: "aws:kms" as const, SSEKMSKeyId: config.storageKmsKeyId }),
+      }), requestOptions());
+    },
+
     async makeCanonical(
       sessionId: string,
       sourceKey: string,

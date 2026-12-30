@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { withTransaction, type PoolClient } from "@salarivo/database";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ApiConfig } from "./config.ts";
-import { financeOwnerGuard } from "./finance-routes.ts";
+import { financeOwnerGuard, saveBook } from "./finance-routes.ts";
+import type { FinanceCommand } from "./finance-validation.ts";
 import { lockR2UploadCapacity } from "./r2-capacity.ts";
 import { lockValidStepUpSession } from "./session-assurance.ts";
 import { waitForR2WriteWindow, type Storage } from "./storage.ts";
@@ -28,6 +29,78 @@ const targets = {
   type: "object", additionalProperties: false, required: ["movementIds", "paymentIds"],
   properties: { movementIds: ids, paymentIds: ids, leaseIds: ids },
 };
+
+export type ReceiptStorage = Pick<Options, "config" | "storage" | "audit" | "checkCapacity">;
+export type PaymentProof = {
+  revision: number;
+  payments: { id: string; movementId: string }[];
+  command?: FinanceCommand;
+};
+
+export async function hasReceipt(client: PoolClient, owner: string, paymentIds: string[]) {
+  const existing = await client.query(`SELECT 1 FROM finance_attachments WHERE user_id=$1
+    AND kind='receipt' AND status IN ('PENDING','READY') AND payment_ids && $2::uuid[] LIMIT 1`, [owner, paymentIds]);
+  return !!existing.rowCount;
+}
+
+// Called only by the background queue after an authenticated confirmation.
+// An OPEN reservation survives a process crash so both keys can be reclaimed.
+export async function savePaymentProof(options: ReceiptStorage, owner: string, proof: PaymentProof, pdf: Buffer,
+  authorized: (client: PoolClient) => Promise<boolean>) {
+  const { storage, config, checkCapacity, audit } = options;
+  const id = randomUUID(), incoming = `incoming/${randomUUID()}.pdf`, canonical = storage.canonicalKey(id);
+  const paymentIds = proof.payments.map(p => p.id);
+  const movementIds = [...new Set(proof.payments.map(p => p.movementId))];
+  if (!paymentIds.length || paymentIds.length > maxTargets || !pdf.length || pdf.length > config.maxFileBytes) {
+    throw new Error("INVALID_PAYMENT_PROOF");
+  }
+  const checkRevision = async (client: PoolClient) => {
+    if (!await authorized(client)) throw new Error("REVOKED_PHOTO");
+    const book = await client.query("SELECT 1 FROM finance_books WHERE user_id=$1 AND revision=$2 FOR UPDATE",
+      [owner, proof.revision]);
+    if (!book.rowCount || await hasReceipt(client, owner, paymentIds)) throw new Error("STALE_PAYMENT");
+  };
+  await withTransaction(async client => {
+    await checkRevision(client);
+    await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [owner]);
+    await checkCapacity(client, owner, 1, pdf.length);
+    if (config.storageProvider === "r2" && !await lockR2UploadCapacity(client, pdf.length)) throw new Error("RECEIPT_CAPACITY");
+    await client.query(`INSERT INTO finance_attachments
+      (id,user_id,movement_ids,payment_ids,kind,size_bytes,incoming_key,object_key,expires_at)
+      VALUES ($1,$2,$3,$4,'receipt',$5,$6,$7,now()+$8 * interval '1 second')`,
+      [id, owner, movementIds, paymentIds, pdf.length, incoming, canonical, config.uploadTtlSeconds]);
+  });
+  try {
+    // Never keep the book locked over the object store round trips.
+    await withTransaction(async client => {
+      const locked = await client.query(`SELECT 1 FROM finance_attachments WHERE id=$1 AND user_id=$2
+        AND status='OPEN' AND expires_at>now() FOR UPDATE`, [id, owner]);
+      if (!locked.rowCount) throw new Error("EXPIRED_RECEIPT");
+      await storage.putReceipt(id, incoming, pdf);
+      const etag = await storage.inspectUpload(id, incoming, pdf.length);
+      await storage.makeCanonical(id, incoming, canonical, etag, pdf.length);
+    });
+    await withTransaction(async client => {
+      await checkRevision(client);
+      if (proof.command && !await saveBook(client, owner, proof.command, false)) throw new Error("STALE_PAYMENT");
+      const linked = await client.query(`SELECT 1 FROM unnest($2::uuid[], $3::uuid[]) AS target(payment, movement)
+        JOIN finance_records p ON p.user_id=$1 AND p.current_version AND p.collection='payments' AND p.id=target.payment
+        JOIN finance_records m ON m.user_id=p.user_id AND m.current_version AND m.collection='movements' AND m.id=target.movement
+        WHERE m.id::text=p.payload->>'movementId' AND p.payload->>'reversed' IS DISTINCT FROM 'true'
+          AND m.payload->>'kind' IN ('expense','loan','statement')`,
+        [owner, paymentIds, proof.payments.map(p => p.movementId)]);
+      if (linked.rowCount !== paymentIds.length) throw new Error("INVALID_RECEIPT_TARGET");
+      const queued = await client.query(`UPDATE finance_attachments SET status='PENDING', available_at=now()
+        WHERE id=$1 AND user_id=$2 AND status='OPEN' AND expires_at>now()`, [id, owner]);
+      if (!queued.rowCount) throw new Error("EXPIRED_RECEIPT");
+      await audit(client, owner, "UPLOAD_CONFIRMED", "FINANCE_ATTACHMENT", id);
+    });
+  } catch (error) {
+    await withTransaction(client => client.query(`UPDATE finance_attachments SET status='DELETED'
+      WHERE id=$1 AND user_id=$2 AND status='OPEN'`, [id, owner]));
+    throw error;
+  }
+}
 
 export function registerFinanceAttachments(app: FastifyInstance, options: Options) {
   const { config, storage, ApiError, audit, checkCapacity } = options;

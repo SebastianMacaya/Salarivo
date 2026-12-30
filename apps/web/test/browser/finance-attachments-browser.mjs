@@ -153,4 +153,35 @@ export async function attachmentScenarios({ browser, visit, sample, click, panel
   assert.equal(await browser.evaluate('window.__writes.length'),0);
   await browser.evaluate('[...document.querySelectorAll("button[aria-label=\\"Mostrar importes\\"]")].find(b => b.getClientRects().length).click()');
   await render();
+
+  // Telegram receipts already exist when the book opens. A joint payment has
+  // several payment IDs but only one file, even if part of the rent is unpaid.
+  const at = new Date().toISOString();
+  const rent = { ...book.movements[0], group: 'Alquiler de prueba', amount: '100.00' };
+  book.movements.push({ ...rent, id:id(71), label:'Alquiler' }, { ...rent, id:id(72), label:'Expensas' });
+  const payment = { accountId:id(61), amount:'40.00', at, rent:true, groupId:id(73) };
+  book.payments.push({ ...payment, id:id(74), movementId:id(71) }, { ...payment, id:id(75), movementId:id(72) });
+  const receipt = { kind:'receipt', size:1900, status:'ready', createdAt:at, leaseIds:[] };
+  const receipts = [
+    { ...receipt, id:id(76), movementIds:[id(64)], paymentIds:[id(70)] },
+    { ...receipt, id:id(77), movementIds:[id(71),id(72)], paymentIds:[id(74),id(75)] },
+  ];
+  await browser.viewport(390,844);
+  await visit(book);
+  await browser.evaluate('(' + installAttachments.toString() + ')(' + JSON.stringify(id(1)) + ')');
+  await browser.evaluate('window.__proof.rows = ' + JSON.stringify(receipts));
+  await panel('movements');
+  await click('Detalle y pagos');
+  for (const [label, ids] of [['pago de ' + book.movements[0].label, [id(70)]], ['pago de alquiler', [id(74),id(75)]]]) {
+    const button = page + '.querySelector(' + JSON.stringify('[aria-label="Adjuntos de ' + label + '"]') + ')';
+    await browser.waitFor(button + '?.getClientRects().length');
+    await browser.evaluate(button + '.click()');
+    await wait('Descargar PDF');
+    assert.deepEqual(await browser.evaluate('window.__proof.calls.at(-1).body.paymentIds.slice().sort()'), ids);
+    assert.deepEqual(await browser.evaluate('[...' + dialog + '.querySelectorAll("article strong")].map(el=>el.innerText)'), ['Comprobante de pago']);
+    await browser.evaluate(dialog + '.querySelector("[aria-label=\\"Cerrar adjuntos\\"]").click()');
+    await render();
+  }
+  assert.equal(await browser.evaluate('window.__writes.length'),0);
+  assert.deepEqual(await browser.evaluate('window.__proof.errors'),[]);
 }

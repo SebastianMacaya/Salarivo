@@ -34,9 +34,9 @@ export function receiptJpegSize(bytes: Buffer) {
   return null;
 }
 
-function run(input: Buffer, executable: "djpeg" | "tesseract", args: string[], maxBytes: number) {
-  return new Promise<Buffer | null>(resolve => {
-    const cpu = executable === "djpeg" ? 3 : 7;
+export function runReceiptTool(input: Buffer, executable: "djpeg" | "cjpeg" | "tesseract", args: string[], maxBytes: number) {
+  return new Promise<Buffer<ArrayBuffer> | null>(resolve => {
+    const cpu = executable === "tesseract" ? 7 : 3;
     const child = spawn("/usr/bin/prlimit", [
       "--core=0", "--fsize=0", "--as=402653184", "--cpu=" + cpu, "--nofile=48", "--", "/usr/bin/" + executable, ...args,
     ], {
@@ -54,10 +54,17 @@ function run(input: Buffer, executable: "djpeg" | "tesseract", args: string[], m
     child.stdout.once("error", fail);
     child.stdout.on("data", (chunk: Buffer) => {
       size += chunk.length;
-      if (size > maxBytes) return fail();
+      if (size > maxBytes) {
+        chunk.fill(0);
+        return fail();
+      }
       chunks.push(chunk);
     });
-    child.once("close", code => resolve(code === 0 && size <= maxBytes ? Buffer.concat(chunks) : null));
+    child.once("close", code => {
+      const output = code === 0 && size <= maxBytes ? Buffer.concat(chunks, size) : null;
+      for (const chunk of chunks) chunk.fill(0);
+      resolve(output);
+    });
     child.stdin.end(input);
   });
 }
@@ -132,13 +139,13 @@ export async function readTelegramReceipt(bytes: Buffer, fallback?: (crop: Buffe
   const { width, height } = size;
   const header = Buffer.from("P5\n" + width + " " + height + "\n255\n");
   const length = header.length + width * height;
-  const image = await run(bytes, "djpeg", ["-strict", "-maxscans", "24", "-grayscale", "-pnm"], length);
+  const image = await runReceiptTool(bytes, "djpeg", ["-strict", "-maxscans", "24", "-grayscale", "-pnm"], length);
   if (image?.length !== length || !image.subarray(0, header.length).equals(header)) return null;
   let first: TicketPage | undefined;
   for (const mode of ["6", "4"]) {
     const args = ["stdin", "stdout", "-l", "spa", "--oem", "1", "--psm", mode];
     if (fallback) args.push("tsv");
-    const output = await run(image, "tesseract", args, fallback ? 256 * 1024 : maxText);
+    const output = await runReceiptTool(image, "tesseract", args, fallback ? 256 * 1024 : maxText);
     if (!output) return null;
     const text = output.toString("utf8");
     const page: TicketPage | null = fallback ? ticketPage(text, width, height) : { text };

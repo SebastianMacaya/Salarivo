@@ -25,6 +25,8 @@ El [ADR 0022](../adr/0022-finance-attachments.md) delimita el permiso adicional 
 5. La lectura optativa posterior usa herramientas locales y conserva temporalmente líneas candidatas. Este camino excluye el OCR externo incluso si está habilitado para documentos laborales. El fallo de la lectura opcional deja disponible el PDF que pasó los controles.
 6. Descargar, leer sugerencias o eliminar exige una sesión con verificación reciente. El enlace firmado de descarga tiene 120 segundos de vigencia, disposición `attachment` y nombre genérico. Eliminar el adjunto invalida nuevas autorizaciones. Un enlace ya emitido puede funcionar hasta su expiración o el borrado efectivo.
 
+Para [fotos de Telegram](../adr/0023-telegram-expenses.md), la sesión de subida del navegador se sustituye por un botón de un solo uso del chat privado con teléfono verificado. El JPEG queda limitado a 4 MiB, 12 megapíxeles y 8192 píxeles por lado. Se compara la huella de ambas descargas y se genera el PDF a partir de píxeles decodificados en procesos sin credenciales. La escritura interna exige una clave temporal nueva y las mismas cuotas y controles de copia. El bot carece de permisos de descarga y eliminación de los adjuntos.
+
 Los apartados siguientes describen el circuito laboral. Sus requisitos de aislamiento de procesos, confidencialidad y limpieza también aplican a los adjuntos.
 
 ## Protocolo

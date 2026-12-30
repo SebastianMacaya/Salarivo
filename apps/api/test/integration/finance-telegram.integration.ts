@@ -15,6 +15,7 @@ const stranger = chatId + 1;
 const phone = "+5491100000000";
 // A synthetic grayscale frame header. Image decoding is replaced by the injected reader.
 const fixture = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 3, 0x84, 3, 0x20, 1, 1, 0x11, 0, 0xff, 0xd9]);
+const syntheticPdf = "%PDF-1.4\nsynthetic confirmation\n%%EOF";
 const file = { file_id: "synthetic_photo_001", file_unique_id: "qa_unique_001", width: 800, height: 900, file_size: fixture.length };
 const filePath = "photos/file_123.jpg";
 type Outgoing = {
@@ -22,18 +23,25 @@ type Outgoing = {
   reply_markup?: { inline_keyboard: { text: string; callback_data: string }[][] };
 };
 
-// No network traffic. Accept only requests for the synthetic bot and never print request URLs.
+// No external traffic. Accept only requests for the synthetic bot and never print request URLs.
 function fakeTelegram() {
   const token = bot.id + ":test" + randomUUID().replaceAll("-", "").slice(0, 31);
   const calls: string[] = [];
   const sent: Outgoing[] = [];
-  const reader = { reads: 0, gate: Promise.resolve(), fail: false };
+  const edits: (Outgoing & { message_id: number })[] = [];
+  const reader = { reads: 0, gate: Promise.resolve(), fail: false, amount: "23.48", altered: false, conversions: 0, proofGate: Promise.resolve() };
   async function telegramReceipt(bytes: Buffer) {
     assert.deepEqual(bytes, fixture);
     reader.reads++;
     await reader.gate;
     if (reader.fail) throw new Error("synthetic-ocr-error");
-    return { amount: "23.48", currency: "ARS" as const };
+    return { amount: reader.amount, currency: "ARS" as const };
+  }
+  async function telegramProofPdf(bytes: Buffer) {
+    reader.conversions++;
+    await reader.proofGate;
+    assert.deepEqual(bytes, fixture);
+    return Buffer.from(syntheticPdf);
   }
   let secret = "", url = "";
   const telegramFetch: typeof fetch = async (input, init) => {
@@ -41,7 +49,9 @@ function fakeTelegram() {
     if (request.url === "https://api.telegram.org/file/bot" + token + "/" + filePath) {
       assert.equal(request.method, "GET");
       calls.push("download");
-      return new Response(Buffer.from(fixture), { headers: { "Content-Type": "image/jpeg", "Content-Length": String(fixture.length) } });
+      const bytes = Buffer.from(fixture);
+      if (reader.altered) bytes[8] = 0x85; // Same length and file ID, different image.
+      return new Response(bytes, { headers: { "Content-Type": "image/jpeg", "Content-Length": String(fixture.length) } });
     }
     const method = new URL(request.url).pathname.split("/").at(-1)!;
     assert.ok(request.url === "https://api.telegram.org/bot" + token + "/" + method);
@@ -67,9 +77,15 @@ function fakeTelegram() {
       sent.push(body);
       return Response.json({ ok: true, result: { message_id: 100 + sent.length, chat: { id: chatId, type: "private" } } });
     }
+    if (method === "editMessageText") {
+      const body = await request.json();
+      assert.equal(String(body.chat_id), String(chatId));
+      edits.push(body);
+      return Response.json({ ok: true, result: true });
+    }
     throw new Error("Unexpected Telegram method.");
   };
-  return { telegramFetch, telegramReceipt, reader, sent, token, calls, get secret() { return secret; } };
+  return { telegramFetch, telegramReceipt, telegramProofPdf, reader, sent, edits, token, calls, get secret() { return secret; } };
 }
 
 function message(update: number, text: string, actor = chatId) {
@@ -125,6 +141,7 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
   const admin = new Pool({ connectionString: databaseUrl });
   let app: Awaited<ReturnType<typeof import("../../src/app.ts")["buildApp"]>> | undefined;
   let db: Pool | undefined;
+  let cleanProofs: (() => Promise<void>) | undefined;
   try {
     await admin.query(`CREATE SCHEMA "${schema}"`);
     const isolated = new URL(databaseUrl);
@@ -133,13 +150,15 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
     const { pool, migrate } = await import("@salarivo/database");
     db = pool;
     await migrate();
-    const [{ buildApp }, { loadConfig }, security] = await Promise.all([
-      import("../../src/app.ts"), import("../../src/config.ts"), import("../../src/security.ts"),
+    const [{ buildApp }, { loadConfig }, security, { createStorage }] = await Promise.all([
+      import("../../src/app.ts"), import("../../src/config.ts"), import("../../src/security.ts"), import("../../src/storage.ts"),
     ]);
     const telegram = fakeTelegram();
     const config = loadConfig({ ...process.env, APP_ENV: "test", LOG_LEVEL: "silent", PUBLIC_ORIGIN: origin });
-    const server = app = await buildApp(config, { provisionStorage: false,
-      telegramFetch: telegram.telegramFetch, telegramReceipt: telegram.telegramReceipt });
+    assert.ok(["minio", "localhost", "127.0.0.1"].includes(new URL(config.storageInternalEndpoint).hostname));
+    const storage = createStorage(config);
+    const server = app = await buildApp(config, { provisionStorage: true, storage,
+      telegramFetch: telegram.telegramFetch, telegramReceipt: telegram.telegramReceipt, telegramProofPdf: telegram.telegramProofPdf });
     await server.ready();
 
     async function user(remoteAddress: string) {
@@ -164,6 +183,14 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
       };
     }
     const owner = await user("192.0.2.1"), other = await user("192.0.2.2");
+    cleanProofs = async () => {
+      const files = await pool.query("SELECT object_key, incoming_key FROM finance_attachments WHERE user_id=$1 AND current_schema()=$2",
+        [owner.id, schema]);
+      for (const row of files.rows) {
+        await storage.deleteObject(row.object_key);
+        await storage.deleteObject(row.incoming_key);
+      }
+    };
     const connect = { action: "connect", token: telegram.token };
     const webhook = (payload: object, secret = telegram.secret) => server.inject({
       method: "POST", url: webhookUrl, payload, headers: secret ? { "X-Telegram-Bot-Api-Secret-Token": secret } : {},
@@ -369,6 +396,63 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
           return sent;
         }, { timeout: 5000 });
       }
+      async function confirmPhoto(save: string, success = true) {
+        const index = telegram.edits.length;
+        const downloads = telegram.calls.filter(m => m === "download").length;
+        const action = callback(update++, save);
+        // Block conversion until both webhook deliveries acknowledge the button.
+        const conversion = Promise.withResolvers<void>();
+        telegram.reader.proofGate = conversion.promise;
+        let acknowledgements = 0;
+        const deliveries = Promise.all([webhook(action), webhook(action)].map(async delivery => {
+          const response = await delivery;
+          if (response.statusCode === 200 && response.json().method === "answerCallbackQuery") acknowledgements++;
+        }));
+        try {
+          await t.waitFor(() => assert.equal(acknowledgements, 2), { timeout: 5000 });
+        } finally {
+          conversion.resolve();
+          await deliveries;
+        }
+        const edited = await t.waitFor(() => {
+          const edit = telegram.edits[index];
+          assert.ok(edit, "Expected completion of the queued proof upload.");
+          return edit;
+        }, { timeout: 5000 });
+        assert.equal(edited.message_id, action.callback_query.message.message_id);
+        assert.equal(telegram.edits.length, index + 1);
+        assert.equal(telegram.calls.filter(m => m === "download").length, downloads + 1);
+        assert.equal(/Comprobante en revisión/i.test(edited.text), success);
+        assert.doesNotMatch(edited.text, /incoming|documents\/|synthetic|https?:/);
+      }
+      const proofCount = async () => (await pool.query("SELECT 1 FROM finance_attachments")).rowCount;
+      async function checkProof(movementId: string, paymentId: string) {
+        const files = await pool.query(
+          `SELECT id, object_key, read_text, kind, status, movement_ids, payment_ids, size_bytes
+             FROM finance_attachments WHERE user_id=$1 AND $2=ANY(payment_ids)`, [owner.id, paymentId]);
+        assert.equal(files.rowCount, 1);
+        const [proof] = files.rows;
+        assert.equal(proof.kind, "receipt");
+        assert.equal(proof.status, "PENDING");
+        assert.equal(proof.read_text, false);
+        assert.deepEqual(proof.movement_ids, [movementId]);
+        assert.deepEqual(proof.payment_ids, [paymentId]);
+        assert.equal(Number(proof.size_bytes), Buffer.byteLength(syntheticPdf));
+        assert.ok(await storage.inspectUpload(proof.id, proof.object_key, Number(proof.size_bytes)));
+        const list = (user: typeof owner) => server.inject({
+          method: "POST", url: bookUrl + "/attachments/list", headers: user.headers, payload: { movementIds: [], paymentIds: [paymentId] },
+        });
+        const response = await list(owner);
+        assert.equal(response.statusCode, 200);
+        assert.doesNotMatch(response.body, /incoming|documents\/|synthetic|https?:/);
+        const { attachments } = response.json().data;
+        assert.equal(attachments.length, 1);
+        assert.equal(attachments[0].id, proof.id);
+        assert.equal(attachments[0].status, "pending");
+        assert.equal((await list(other)).statusCode, 404);
+        const pending = await server.inject({ method: "POST", url: bookUrl + "/attachments/" + proof.id + "/download", headers: owner.headers });
+        assert.equal(pending.statusCode, 404);
+      }
       // Hold OCR open. The webhook must acknowledge delivery before this read can finish.
       const gate = Promise.withResolvers<void>();
       telegram.reader.gate = gate.promise;
@@ -391,6 +475,8 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
       await webhook(callback(update++, cancelledPhoto.cancel));
       assert.equal((await webhook(callback(update++, cancelledPhoto.save))).json().method, "answerCallbackQuery");
       assert.equal((await owner.book()).revision, 3);
+      assert.equal(await proofCount(), 0);
+      assert.equal(telegram.reader.conversions, 0);
 
       assert.equal((await webhook(photo(update++))).statusCode, 200);
       const preview = await outgoing(1);
@@ -398,8 +484,8 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
       const selection = confirmation(preview);
       await ignored(callback(update++, selection.save, stranger));
       assert.equal((await owner.book()).revision, 3);
-      assert.equal((await webhook(callback(update++, selection.save))).json().method, "editMessageText");
-      assert.equal((await webhook(callback(update++, selection.save))).json().method, "answerCallbackQuery");
+      assert.equal(await proofCount(), 0);
+      await confirmPhoto(selection.save);
       const after = await owner.book();
       assert.equal(after.revision, 4);
       assert.equal(after.movements.length, 2);
@@ -410,7 +496,10 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
       assert.equal(expense.label, "merienda");
       assert.equal(expense.amount, "23.48");
       assert.equal(expense.categoryId, categoryId);
-      assert.equal(after.payments.find(p => p.movementId === expense.id)?.accountId, accountId);
+      const newPayment = after.payments.find(p => p.movementId === expense.id);
+      assert.ok(newPayment && newPayment.accountId === accountId);
+      await checkProof(expense.id, newPayment.id);
+      assert.equal(await proofCount(), 1);
       assert.equal(financeSummary(after, expense.period).ARS.available, "879.11");
       assert.equal((await other.book()).revision, 0);
 
@@ -420,6 +509,15 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
       assert.ok(failed.text && !failed.reply_markup?.inline_keyboard?.length);
       assert.equal(telegram.reader.reads, 3);
       assert.equal((await owner.book()).revision, 4);
+      telegram.reader.fail = false;
+      assert.equal((await webhook(photo(update++))).statusCode, 200);
+      const changedPhoto = confirmation(await outgoing(3));
+      telegram.reader.altered = true;
+      await confirmPhoto(changedPhoto.save, false);
+      telegram.reader.altered = false;
+      assert.equal(telegram.reader.conversions, 1);
+      assert.equal((await owner.book()).revision, 4);
+      assert.equal(await proofCount(), 1);
       assert.equal((await other.post({ action: "ticketAi", enabled: true })).statusCode, 409);
       for (const enabled of [true, false, true]) {
         const changed = await owner.post({ action: "ticketAi", enabled });
@@ -435,12 +533,12 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
       assert.equal(photoProfile.ticketAi, true);
       const persisted = JSON.stringify(after) + secured.body
         + JSON.stringify((await pool.query("SELECT metadata_no_sensitive FROM audit_events")).rows)
-        + JSON.stringify(telegram.sent);
-      for (const sensitive of [telegram.token, telegram.secret, phone.slice(1), file.file_id, filePath, "synthetic-ocr-error"]) {
+        + JSON.stringify(telegram.sent) + JSON.stringify(telegram.edits);
+      for (const sensitive of [telegram.token, telegram.secret, phone.slice(1), file.file_id, filePath, "synthetic-ocr-error", "synthetic confirmation"]) {
         assert.ok(!persisted.includes(sensitive));
       }
 
-      await t.test("text and photo settle only the owner's pending movements, once per confirmation", async () => {
+      await t.test("text and photo settle only the owner's pending movements, once per confirmation", async payments => {
         const period = financialPeriod(buenosAiresDate());
         const previous = addMonths(period, -1);
         const due = (label: string, amount: string) => ({
@@ -500,7 +598,7 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
         assert.deepEqual(part.payments.filter(p => p.movementId === light.id).map(p => [p.accountId, p.amount]), [[accountId, "100.00"]]);
         assert.equal(financeSummary(part, period).allItems.find(m => m.id === light.id)?.remaining, "23.48");
 
-        telegram.reader.fail = false;
+        assert.equal(await proofCount(), 1);
         const ticket = photo(update++);
         ticket.message.caption = "Pagué luz MP";
         const index = telegram.sent.length;
@@ -509,12 +607,32 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
         assert.match(read.text, /23[,.]48/);
         const receipt = confirmation(read, /registrar pago/i);
         assert.equal((await owner.book()).revision, part.revision);
-        await webhook(callback(update++, receipt.save));
+        await confirmPhoto(receipt.save);
         const settled = await owner.book();
         assert.equal(settled.revision, part.revision + 1);
         assert.equal(financeSummary(settled, period).allItems.find(m => m.id === light.id)?.status, "paid");
+        const finalPayment = settled.payments.find(p => p.movementId === light.id && p.amount === "23.48");
+        assert.ok(finalPayment);
+        await checkProof(light.id, finalPayment.id);
+        assert.equal(await proofCount(), 2);
         await rejectPayment(full);
         await rejectPayment("Pagué 123,48 de luz MP");
+
+        // The first installment was registered by text. Its later receipt
+        // must not create a third payment or attach to the smaller installment.
+        const firstPayment = part.payments.find(p => p.movementId === light.id);
+        assert.ok(firstPayment);
+        const late = photo(update++);
+        late.message.caption = "Comprobante de luz";
+        telegram.reader.amount = firstPayment.amount;
+        const lateIndex = telegram.sent.length;
+        assert.equal((await webhook(late)).statusCode, 200);
+        const attachment = confirmation(await outgoing(lateIndex), /adjuntar comprobante/i);
+        assert.equal(await proofCount(), 2);
+        await confirmPhoto(attachment.save);
+        await checkProof(light.id, firstPayment.id);
+        assert.equal(await proofCount(), 3);
+        assert.deepEqual(await owner.book(), settled);
 
         const oldBill = await previewPayment("Pagué gas de " + previous.split("-").reverse().join("/") + " MP", /18[,.]95/);
         await webhook(callback(update++, oldBill.save));
@@ -532,6 +650,25 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
         assert.equal(group.find(p => p.movementId === fees.id)?.amount, fees.amount);
         assert.equal(financeSummary(paid, period).ARS.available, financeSummary(seeded, period).ARS.available);
         assert.equal((await other.book()).revision, isolated.revision);
+
+        await payments.test("a failed final commit rolls back the debit and schedules both keys for cleanup", async () => {
+          const { savePaymentProof } = await import("../../src/finance-attachments.ts");
+          const payment = { id: randomUUID(), accountId, at: new Date().toISOString(),
+            movementId: paid.movements.find(m => m.label === "Internet")!.id, amount: "1.00" };
+          const command = { requestId: randomUUID(), revision: paid.revision, changes: { payments: [payment] } };
+          const failed = { revision: paid.revision, command, payments: [payment] };
+          const options = { config, storage, checkCapacity: async () => {},
+            audit: async () => { throw new Error("synthetic audit failure"); } };
+          await assert.rejects(savePaymentProof(options, owner.id, failed, Buffer.from(syntheticPdf), async () => true),
+            /synthetic audit failure/);
+          assert.deepEqual(await owner.book(), paid);
+          const scheduled = await pool.query(`SELECT 1 FROM finance_attachments a
+            JOIN storage_deletion_tombstones t ON t.canonical_object_key=a.object_key AND t.incoming_object_key=a.incoming_key
+            WHERE a.user_id=$1 AND a.status='DELETED' AND $2=ANY(a.payment_ids)`, [owner.id, payment.id]);
+          assert.equal(scheduled.rowCount, 1);
+          await assert.rejects(savePaymentProof(options, owner.id, { revision: paid.revision, payments: [firstPayment] },
+            Buffer.from(syntheticPdf), async () => true), /STALE_PAYMENT/);
+        });
       });
 
       const revisionBeforeExpiry = (await owner.book()).revision;
@@ -568,11 +705,15 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
       assert.equal(await credential(), undefined);
     });
   } finally {
-    await app?.close();
-    await db?.end();
-    process.env.DATABASE_URL = databaseUrl;
-    assert.match(schema, /^telegram_test_[a-f0-9]{32}$/);
-    await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
-    await admin.end();
+    try {
+      await cleanProofs?.();
+    } finally {
+      await app?.close();
+      await db?.end();
+      process.env.DATABASE_URL = databaseUrl;
+      assert.match(schema, /^telegram_test_[a-f0-9]{32}$/);
+      await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await admin.end();
+    }
   }
 });

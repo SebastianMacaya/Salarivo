@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { emptyFinance, parseQuickPayment, quickPayment, type Movement } from "../src/index.ts";
+import { emptyFinance, parseQuickPayment, quickPayment, receiptPayments, type Movement } from "../src/index.ts";
 
 const period = "2026-03", at = "2026-03-04T12:00:00.000Z";
 const bill: Movement = { id: "bill", label: "Luz", amount: "600.45", currency: "ARS", period, kind: "expense", certainty: "confirmed" };
@@ -87,4 +87,32 @@ test("only the bill is payable, never individual credit card lines or a differen
   assert.equal(payment.changes.payments?.[0]?.movementId, "bill");
   assert.ok("issue" in prepare(data, "pagué café MP"));
   assert.ok("issue" in prepare(data, "pagué Mastercard con MP"));
+});
+
+test("a late proof requires one settled payment in the right period, currency and account", () => {
+  const data = sample();
+  const request = { label: "Luz", period, amount: "25.10", at, currency: "ARS" as const };
+  const payment = { id: "p1", accountId: "wallet", movementId: bill.id, at, amount: "25.10" };
+  data.payments = [payment, { ...payment, id: "p2", accountId: "bank" }];
+  assert.equal(receiptPayments(data, request), undefined);
+  assert.deepEqual(receiptPayments(data, { ...request, accountId: "wallet" }), [payment]);
+  data.payments[1]!.reversed = true;
+  assert.deepEqual(receiptPayments(data, request), [payment]);
+  for (const change of [{ period: "2026-02" }, { amount: "25.11" }, { currency: "USD" as const },
+    { label: "Gas" }, { at: "2026-03-04T11:59:00.000Z" }]) {
+    assert.equal(receiptPayments(data, { ...request, ...change }), undefined);
+  }
+});
+
+test("one proof belongs to the whole rent payment including a partial installment", () => {
+  const data = sample();
+  const housing = { leaseId: "home", joint: true } as const;
+  data.movements = [{ ...bill, label: "Casa", housing: { ...housing, part: "rent" } },
+    { ...bill, id: "fees", label: "Expensas", housing: { ...housing, part: "fee" } }];
+  const common = { accountId: "wallet", at, groupId: "group", rent: true };
+  data.payments = [{ ...common, id: "a", movementId: bill.id, amount: "30.01" },
+    { ...common, id: "b", movementId: "fees", amount: "5.00" }];
+  const input = { label: "alquiler", period, at, currency: "ARS" as const, amount: "35.01" };
+  assert.deepEqual(receiptPayments(data, input), data.payments);
+  assert.equal(receiptPayments(data, { ...input, amount: "5.00", label: "expensas" }), undefined);
 });

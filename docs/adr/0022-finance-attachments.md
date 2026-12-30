@@ -18,6 +18,8 @@ Al confirmar, la API comprueba los metadatos, copia el objeto bajo una clave can
 
 Para un contrato o una liquidación, el titular puede pedir una lectura local en el servidor. Tras validar el PDF, el worker busca texto digital y, si no encuentra líneas candidatas y está habilitado el OCR, intenta Tesseract. Guarda temporalmente solo líneas candidatas por página, indicador de lectura parcial y huella SHA-256 del PDF. La web ofrece sugerencias revisables. Confirmar una sugerencia es una operación independiente sobre el libro. Adjuntar un archivo por sí solo nunca confirma una deuda o pago.
 
+La [confirmación de una foto desde Telegram](0023-telegram-expenses.md) usa el mismo almacenamiento privado y el mismo worker. En este caso el servidor genera el PDF y escribe la clave temporal sin emitir una URL de subida. Un pago nuevo y el paso a `PENDING` comparten transacción. El análisis posterior y la baja del comprobante conservan el pago.
+
 ## Alternativas consideradas
 
 - El circuito laboral crea documentos, clasifica tipos y aplica políticas de retención y procesamiento específicas. Reutilizarlo completo expondría contratos o facturas a operaciones exclusivas de recibos.

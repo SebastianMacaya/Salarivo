@@ -130,10 +130,14 @@ export function FinanceTelegram({ api }: Props) {
           </div>
         </div>
         <div className={styles.block}>
-          <h3>Fotos de tickets</h3>
-          {state.photos && state.phone !== 'required' && <p role="status">Fotos activadas. Escribí <strong>merienda MP</strong> para un gasto nuevo o <strong>pagué luz MP</strong> para un pendiente en el pie de foto. Si omitís la cuenta, se usa la predeterminada cuando existe.</p>}
+          <h3>Fotos de tickets y comprobantes</h3>
+          {state.photos && state.phone !== 'required' && <p role="status">Fotos activadas. En el pie de foto escribí <strong>merienda MP</strong> para un gasto nuevo o <strong>pagué luz MP</strong> para un pendiente. Si omitís la cuenta, se usa la predeterminada cuando existe.</p>}
+          {state.photos && <p>Si ya registraste el pago, escribí <strong>Comprobante de luz</strong> en la foto. Se busca un único pago por ese importe en el período. Adjuntarlo no vuelve a descontar dinero.</p>}
           {!state.photos && !state.activationPending && !configure && <p>Cargá el importe desde una foto. Para activar esta opción vas a confirmar tu número en el chat.</p>}
-          {(configure || state.photos) && <p>Telegram recibe los tickets. Salarivo intenta leer el total en sus servidores con reconocimiento de texto (OCR) y descarta la foto. Revisá el importe antes de confirmar.</p>}
+          {(configure || state.photos) && <>
+            <p>Telegram recibe la foto. Salarivo intenta leer el total con reconocimiento de texto (OCR). Revisá el importe antes de confirmar.</p>
+            <p>Al confirmar, la foto se adjunta al pago como PDF privado. Después de la revisión de seguridad, podés descargarlo desde <strong>Adjuntos</strong> del pago. Si cancelás, Salarivo descarta la foto.</p>
+          </>}
           {state.photos && <div className={styles.stack}>
             <h3>Ayuda de IA para el total</h3>
             <p>Si la lectura local deja dudas y se pueden aislar las cifras, Salarivo envía solo ese recorte a GLM-OCR de Z.ai. El resto del ticket queda fuera de la consulta.</p>

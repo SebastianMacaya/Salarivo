@@ -1,6 +1,6 @@
 import { cents, decimal, financeSummary, type MovementView } from "./engine.ts";
 import { rentChanges, rentDistribution, rentIndex, rentPlan, type Rental } from "./rent-payment.ts";
-import type { Currency, FinanceChanges, FinanceData } from "./model.ts";
+import type { Currency, FinanceChanges, FinanceData, Payment } from "./model.ts";
 
 type Request = {
   label: string; amount: string; currency: Currency; period: string; accountId: string; at: string;
@@ -16,11 +16,9 @@ function words(text: string) {
 
 // Search a single book and period. The prompt may contain the user's own query,
 // never raw labels, providers, account names or notes from the book.
-export function quickPayment(data: FinanceData, request: Request, id: () => string): Preview {
-  const { period, currency, accountId, at } = request;
+function obligations(data: FinanceData, request: Omit<Request, "accountId">) {
+  const { period, currency, at } = request;
   const query = words(request.label);
-  const review = { issue: "Revisá el importe y el estado del compromiso en Salarivo antes de registrar el pago." };
-  if (!query || !data.accounts.some(a => a.id === accountId && a.currency === currency && !a.archived && a.type !== "investment")) return review;
   const { items } = financeSummary(data, period, { asOf: at, carry: false });
   const { byItem } = rentIndex(items, data.payments);
   const cards = new Map(data.cards.map(c => [c.id, c]));
@@ -49,6 +47,33 @@ export function quickPayment(data: FinanceData, request: Request, id: () => stri
     if (item.kind === "loan") names.push("cuota", "préstamo", "cuota del préstamo");
     if (names.some(matchesName)) matches.push({ rows: [item] });
   }
+  return { component, matches };
+}
+
+// A photo captioned "comprobante" can only point to an existing payment.
+// A joint rent payment is one candidate even when it spans several lines.
+export function receiptPayments(data: FinanceData, request: Omit<Request, "accountId"> & { accountId?: string }) {
+  if (!words(request.label) || !request.amount) return;
+  const { component, matches } = obligations(data, request);
+  if (component) return;
+  const candidates = new Set(matches.flatMap(m => (m.rent?.items ?? m.rows).map(r => r.id)));
+  const groups = new Map<string, Payment[]>();
+  for (const p of data.payments) {
+    if (p.reversed || p.debit || p.at > request.at || (request.accountId && p.accountId !== request.accountId)) continue;
+    const key = p.rent && p.groupId ? "rent:" + p.groupId : p.id;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(p);
+  }
+  const result = [...groups.values()].filter(group => group.every(p => candidates.has(p.movementId))
+    && group.reduce((sum, p) => sum + cents(p.amount), 0n) === cents(request.amount));
+  return result.length === 1 ? result[0] : undefined;
+}
+
+export function quickPayment(data: FinanceData, request: Request, id: () => string): Preview {
+  const { accountId, currency, at } = request;
+  const review = { issue: "Revisá el importe y el estado del compromiso en Salarivo antes de registrar el pago." };
+  if (!words(request.label) || !data.accounts.some(a => a.id === accountId && a.currency === currency && !a.archived && a.type !== "investment")) return review;
+  const { component, matches } = obligations(data, request);
   if (component) return { issue: "Ese concepto se paga junto con el alquiler. Escribí «pagué alquiler» y la cuenta o revisá la liquidación en Salarivo." };
   if (!matches.length) return { issue: "No encontré ese compromiso en el período indicado. Revisá el nombre o indicá el mes (MM/AAAA). Para un gasto nuevo escribí, por ejemplo, 2500 merienda MP." };
   if (matches.length > 1) return { issue: "Hay más de una coincidencia. Escribí el nombre completo del compromiso o elegilo en Salarivo." };

@@ -44,7 +44,17 @@ Para proteger también las cargas de texto, escribí `/verificar` en el chat y t
 
 Para leer tickets, en **Gastos por Telegram** elegí **Configurar fotos**, ingresá el token del bot vinculado y tocá **Activar fotos**. Completá `/verificar` en el chat dentro de los diez minutos. Se necesita el token cifrado para descargar la foto desde Telegram y responder al chat. **Desactivar fotos** lo elimina y conserva la verificación de teléfono.
 
-Enviá una foto clara por vez, como foto de Telegram, con el total visible. Agregá `merienda MP` o simplemente `MP` en el pie. Si omitís la cuenta se usa tu predeterminada cuando corresponde. Revisá el importe, la moneda y el detalle antes de tocar **Guardar**. La fecha corresponde al envío. Si hay varios totales distintos o resulta ilegible, escribí el gasto. La foto se descarta en Salarivo y el chat se administra en Telegram.
+Enviá una foto clara por vez, como foto de Telegram, con el total visible. Revisá el importe, la moneda, el período y el detalle antes de confirmar. Si el total no se distingue, sacá otra foto o usá **Adjuntos** en la web.
+
+| Qué querés hacer | Pie de foto | Confirmación |
+| --- | --- | --- |
+| Cargar un gasto nuevo con su ticket | `merienda MP` | **Guardar** |
+| Registrar un pago y adjuntar el comprobante | `Pagué luz MP` | **Registrar pago** |
+| Adjuntar a un pago ya registrado sin cambiar el saldo | `Comprobante de luz` | **Adjuntar comprobante** |
+
+Para un pago previo se busca una única coincidencia por nombre, moneda, importe y período del compromiso. Podés agregar la cuenta y el período, por ejemplo, `Comprobante de luz MP 11/2026`. Para un alquiler conjunto enviá la foto una sola vez. Si ya tiene un comprobante o hay varios pagos posibles, revisá el pago desde la web.
+
+Al confirmar, la foto se guarda como un PDF privado en **Adjuntos** del pago. La descarga se habilita una vez que pasa la revisión de seguridad. Si lo rechazan, revisá el archivo en la web sin volver a cargar el pago. **Cancelar** descarta el borrador. La conversación se gestiona por separado en Telegram.
 
 En **Fotos de tickets → Ayuda de IA para el total** podés activar GLM-OCR de Z.ai para una segunda opinión. Solo se consulta si dos lecturas locales encuentran el mismo importe, la lectura deja dudas y se pueden aislar las cifras. El proveedor recibe únicamente esa imagen en blanco y negro. Si no hay un total claro, volvé a sacar la foto o cargá el gasto por texto. Podés desactivar esta ayuda y conservar el OCR local.
 

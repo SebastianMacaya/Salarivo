@@ -84,6 +84,7 @@ export async function telegramChecks({ browser, visit, click, change, panel, lay
   assert.equal(await browser.evaluate(photoField + '.type'), 'password');
   assert.match(await browser.evaluate(page + '.innerText'), /token cifrado/);
   assert.match(await browser.evaluate(page + '.innerText'), /OCR/);
+  assert.match(await browser.evaluate(page + '.innerText'), /Al confirmar, la foto se adjunta al pago como PDF privado/);
   await change(photoField, 'dato-incorrecto');
   await click('Activar fotos');
   await browser.waitFor(page + '.innerText.includes("Verificá el token de prueba.")');
@@ -104,6 +105,8 @@ export async function telegramChecks({ browser, visit, click, change, panel, lay
   await browser.evaluate('window.__telegram.options = {photos:true, phone:"verified"}');
   await click('Verificar conexión');
   await browser.waitFor(page + '.innerText.includes("Fotos activadas")');
+  assert.match(await browser.evaluate(page + '.innerText'), /Comprobante de luz/);
+  assert.match(await browser.evaluate(page + '.innerText'), /revisión de seguridad.*Adjuntos.*Si cancelás, Salarivo descarta la foto/);
   await click('Activar ayuda de IA');
   await browser.waitFor(page + '.innerText.includes("Ayuda de IA activada")');
   await capture('photos');

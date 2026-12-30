@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:
 import { telegramPhotoLimits } from "./telegram-receipt.ts";
 
 export type Photo = { fileId: string; size?: number };
-type BotMethod = "getMe" | "getWebhookInfo" | "setWebhook" | "getFile" | "sendMessage";
+type BotMethod = "getMe" | "getWebhookInfo" | "setWebhook" | "getFile" | "sendMessage" | "editMessageText";
 type ApiError = new (status: number, code: string, message: string) => Error;
 export const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);

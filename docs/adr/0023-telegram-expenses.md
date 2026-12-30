@@ -30,6 +30,14 @@ Para habilitar fotos se exige otra entrega del token en la sesión del titular. 
 
 El endpoint acepta referencias de fotos de Telegram. La descarga, validación y lectura se hacen fuera del pedido, en una cola volátil independiente del procesamiento salarial. La cola admite un trabajo por vínculo, seis por minuto por vínculo, doce en espera y una lectura activa. Se vuelve a comprobar la autorización antes de descargar y antes de armar el borrador. Un reinicio puede requerir reenviar la foto. El [lector local](../../apps/api/src/telegram-receipt.ts) conserva solo un importe inequívoco, la moneda y una etiqueta genérica opcional. El titular puede agregar el detalle y la cuenta en el pie de foto y debe confirmar la carga.
 
+## Comprobante al confirmar una foto
+
+El borrador muestra que la confirmación guarda una copia privada. Durante los diez minutos del borrador solo se retienen en memoria la referencia de Telegram y una huella SHA-256 de la imagen junto con los datos de la operación. **Cancelar** o dejarlo vencer evita la subida. La confirmación consume el botón una vez y agenda la descarga en una segunda cola con los mismos límites que la de lectura. Si la imagen cambió se descarta. El [conversor](../../apps/api/src/telegram-proof.ts) decodifica y vuelve a codificar los píxeles sin metadatos mediante procesos aislados. Genera el mismo formato PDF de una página que la web.
+
+Con «Comprobante de luz» el bot busca una única coincidencia vigente por descripción, período, moneda, importe y cuenta si fue indicada. Una selección ambigua, revertida o con comprobante vigente exige revisión en la web. El botón **Adjuntar comprobante** no crea otro pago ni modifica el saldo. Un alquiler conjunto conserva una única copia vinculada con todas las partes pagadas.
+
+El [registro del comprobante](../../apps/api/src/finance-attachments.ts) verifica el vínculo y la revisión del libro, reserva cuota y claves en estado `OPEN`, escribe el PDF temporal y comprueba sus metadatos antes de la copia canónica. Revalida el vínculo y la revisión, registra la operación financiera si corresponde, comprueba cada relación de pago y movimiento del dueño y habilita la validación del PDF en una sola transacción. Si falla, se revierte la operación y se programa la limpieza de ambas claves. El vencimiento de la reserva cubre interrupciones del proceso. El bot edita el mensaje sin incluir claves ni enlaces de descarga. El [worker de adjuntos](0022-finance-attachments.md) controla la disponibilidad posterior del archivo independientemente del pago.
+
 ## Ayuda externa opcional para las cifras
 
 La [migración 041](../../packages/database/migrations/041_telegram_ticket_ocr.sql) inicia la ayuda externa desactivada en todos los vínculos. El titular puede activarla tras verificar su contacto y habilitar fotos. La desactivación de la lectura de fotos también quita esa autorización.

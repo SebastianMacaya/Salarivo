@@ -37,6 +37,7 @@ import { registerAdminRoutes } from "./admin-routes.ts";
 import { registerDataRoutes } from "./data-routes.ts";
 import { readTelegramReceipt } from "./telegram-receipt.ts";
 import { registerTelegramRoutes, telegramWebhook } from "./finance-telegram.ts";
+import { telegramProofPdf } from "./telegram-proof.ts";
 import { registerFinanceRoutes } from "./finance-routes.ts";
 import type { Storage } from "./storage.ts";
 import { registerGoogleAuthRoutes } from "./google-auth-routes.ts";
@@ -584,7 +585,8 @@ type LegalQuery = { version?: string };
 
 export async function buildApp(
   config: ApiConfig,
-  options: { provisionStorage?: boolean; googleOidc?: GoogleOidcClient; storage?: Storage; telegramFetch?: typeof fetch; telegramReceipt?: typeof readTelegramReceipt } = {},
+  options: { provisionStorage?: boolean; googleOidc?: GoogleOidcClient; storage?: Storage; telegramFetch?: typeof fetch;
+    telegramReceipt?: typeof readTelegramReceipt; telegramProofPdf?: typeof telegramProofPdf } = {},
 ): Promise<FastifyInstance> {
   const app = Fastify({
     bodyLimit: 256 * 1024,
@@ -2043,10 +2045,7 @@ export async function buildApp(
 
   await registerJurisdictionRoutes(app, { config, requireAuth, ApiError });
   registerFinanceRoutes(app, { requireAuth, ApiError });
-  registerTelegramRoutes(app, { requireAuth, ApiError, publicOrigin: config.publicOrigin,
-    telegramFetch: options.telegramFetch ?? fetch, telegramReceipt: options.telegramReceipt ?? readTelegramReceipt });
-
-  await registerDataRoutes(app, {
+  const attachments = await registerDataRoutes(app, {
     config,
     requireAuth,
     requireStepUp,
@@ -2056,6 +2055,9 @@ export async function buildApp(
     provisionStorage: options.provisionStorage ?? config.appEnv !== "test",
     ...(options.storage ? { storage: options.storage } : {}),
   });
+  registerTelegramRoutes(app, { requireAuth, ApiError, publicOrigin: config.publicOrigin, attachments,
+    telegramFetch: options.telegramFetch ?? fetch, telegramReceipt: options.telegramReceipt ?? readTelegramReceipt,
+    telegramProofPdf: options.telegramProofPdf ?? telegramProofPdf });
 
   return app;
 }

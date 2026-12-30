@@ -4405,4 +4405,5 @@ export async function registerDataRoutes(app: FastifyInstance, options: Register
       return reply.code(202).send({ data: { id: operationId, status: "PENDING", receiptToken } });
     },
   );
+  return { config, storage, checkCapacity, audit };
 }
