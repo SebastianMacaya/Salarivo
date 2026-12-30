@@ -142,7 +142,7 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
       telegramFetch: telegram.telegramFetch, telegramReceipt: telegram.telegramReceipt });
     await server.ready();
 
-    async function user() {
+    async function user(remoteAddress: string) {
       const id = randomUUID(), token = security.opaqueToken();
       await pool.query("INSERT INTO users(id,email) VALUES ($1,$2)", [id, id + "@example.test"]);
       await pool.query("INSERT INTO auth_accounts(id,user_id,provider,provider_account_id) VALUES($1,$2,'GOOGLE',$3)", [randomUUID(), id, id]);
@@ -153,17 +153,17 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
         VALUES ($1,$2,$3,now()+interval '1 hour',now()+interval '10 minutes')`, [randomUUID(), id, security.tokenHash(token)]);
       const headers = { origin, cookie: security.sessionCookieName("test") + "=" + token, "x-finance-owner": id };
       async function get(url: string) {
-        const response = await server.inject({ method: "GET", url, headers });
+        const response = await server.inject({ method: "GET", url, headers, remoteAddress });
         assert.equal(response.statusCode, 200);
         assert.equal(response.headers["cache-control"], "no-store");
         return response.json().data;
       }
       return {
         id, headers, book: (): Promise<FinanceData> => get(bookUrl), status: () => get(connectionUrl),
-        post: (payload: object) => server.inject({ method: "POST", url: connectionUrl, payload, headers }),
+        post: (payload: object) => server.inject({ method: "POST", url: connectionUrl, payload, headers, remoteAddress }),
       };
     }
-    const owner = await user(), other = await user();
+    const owner = await user("192.0.2.1"), other = await user("192.0.2.2");
     const connect = { action: "connect", token: telegram.token };
     const webhook = (payload: object, secret = telegram.secret) => server.inject({
       method: "POST", url: webhookUrl, payload, headers: secret ? { "X-Telegram-Bot-Api-Secret-Token": secret } : {},
@@ -179,7 +179,7 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
       headers: { ...owner.headers, "x-finance-owner": other.id } })).statusCode, 409);
     assert.equal((await server.inject({ method: "POST", url: connectionUrl, payload: connect,
       headers: { ...owner.headers, origin: "https://otro.example.test" } })).statusCode, 403);
-    assert.equal((await owner.post({ action: "connect", token: "invalid" })).statusCode, 400);
+    assert.equal((await other.post({ action: "connect", token: "invalid" })).statusCode, 400);
     assert.equal(telegram.calls.length, 0);
     assert.equal(await status(), "disconnected");
     const accountId = randomUUID(), categoryId = randomUUID();
@@ -286,8 +286,9 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
     }
     const exported = await privacyExport();
     const profile = exported.json().account.telegram;
-    assert.deepEqual(Object.keys(profile).sort(), ["createdAt", "linkedAt", "phoneRequired", "phoneVerifiedAt", "photos", "username"]);
+    assert.deepEqual(Object.keys(profile).sort(), ["createdAt", "linkedAt", "phoneRequired", "phoneVerifiedAt", "photos", "ticketAi", "username"]);
     assert.equal(profile.photos, false);
+    assert.equal(profile.ticketAi, false);
     assert.equal(profile.phoneRequired, false);
     assert.equal(profile.username, bot.username);
     assert.ok(profile.linkedAt);
@@ -328,8 +329,9 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
     await t.test("photos require the paired contact and confirmation, even after a successful download", async t => {
       const code = await pairing(connect);
       assert.equal((await webhook(message(23, code))).statusCode, 200);
-      const connected = { status: "connected", username: bot.username, photos: false, activationPending: false };
+      const connected = { status: "connected", username: bot.username, photos: false, activationPending: false, ticketAi: false };
       assert.deepEqual(await owner.status(), { ...connected, phone: "unset" });
+      assert.equal((await owner.post({ action: "ticketAi", enabled: true })).statusCode, 409);
       const activation = await owner.post({ action: "photos", token: telegram.token });
       assert.equal(activation.statusCode, 200);
       const pending = { ...connected, phone: "required", activationPending: true };
@@ -414,10 +416,19 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
       assert.ok(failed.text && !failed.reply_markup?.inline_keyboard?.length);
       assert.equal(telegram.reader.reads, 3);
       assert.equal((await owner.book()).revision, 4);
+      assert.equal((await other.post({ action: "ticketAi", enabled: true })).statusCode, 409);
+      for (const enabled of [true, false, true]) {
+        const changed = await owner.post({ action: "ticketAi", enabled });
+        assert.equal(changed.statusCode, 200);
+        assert.deepEqual(changed.json().data, { ...connected, phone: "verified", photos: true, ticketAi: enabled });
+        assert.equal((await owner.status()).ticketAi, enabled);
+        assert.equal((await other.status()).status, "disconnected");
+      }
       const secured = await privacyExport();
       const photoProfile = secured.json().account.telegram;
       assert.deepEqual(Object.keys(photoProfile).sort(), Object.keys(profile).sort());
       assert.ok(photoProfile.photos && photoProfile.phoneRequired && photoProfile.phoneVerifiedAt);
+      assert.equal(photoProfile.ticketAi, true);
       const persisted = JSON.stringify(after) + secured.body
         + JSON.stringify((await pool.query("SELECT metadata_no_sensitive FROM audit_events")).rows)
         + JSON.stringify(telegram.sent);

@@ -24,6 +24,7 @@ function installTelegram(owner) {
       return Response.json({ data: { status: qa.status, username, link } });
     }
     if (body.action === 'photos') qa.options = { activationPending: true, phone: 'required' };
+    if (body.action === 'ticketAi') qa.options.ticketAi = body.enabled;
     if (body.action === 'disablePhotos') qa.options = { photos: false, phone: 'verified' };
     if (body.action === 'disconnect') qa.status = 'disconnected';
     return Response.json({ data: { status: qa.status, username, ...qa.options } });
@@ -101,7 +102,11 @@ export async function telegramChecks({ browser, visit, click, change, panel, lay
   await browser.evaluate('window.__telegram.options = {photos:true, phone:"verified"}');
   await click('Verificar conexión');
   await browser.waitFor(page + '.innerText.includes("Fotos activadas")');
+  await click('Activar ayuda de IA');
+  await browser.waitFor(page + '.innerText.includes("Ayuda de IA activada")');
   await capture('photos');
+  await click('Desactivar ayuda de IA');
+  await browser.waitFor(page + '.innerText.includes("Solo lectura local")');
   await browser.evaluate('window.__telegram.options.phone = "required"');
   await click('Verificar conexión');
   await browser.waitFor(page + '.innerText.includes("Para volver a cargar gastos")');
@@ -115,7 +120,7 @@ export async function telegramChecks({ browser, visit, click, change, panel, lay
   await browser.waitFor(field);
   assert.deepEqual(await browser.evaluate('window.__telegram.calls'), [
     'get','connect','connect','get','renew','get','get','photos','photos','disablePhotos','photos','photos',
-    'get','get','get','disablePhotos','disconnect',
+    'get','ticketAi','ticketAi','get','get','disablePhotos','disconnect',
   ]);
   assert.equal(await browser.evaluate('window.__writes.length'), 0);
   assert.doesNotMatch(await browser.evaluate('[location.href,...Object.values(localStorage),...Object.values(sessionStorage)].join()'),

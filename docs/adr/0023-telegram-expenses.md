@@ -24,6 +24,16 @@ Para habilitar fotos se exige otra entrega del token en la sesión del titular. 
 
 El endpoint acepta referencias de fotos de Telegram. La descarga, validación y lectura se hacen fuera del pedido, en una cola volátil independiente del procesamiento salarial. La cola admite un trabajo por vínculo, seis por minuto por vínculo, doce en espera y una lectura activa. Se vuelve a comprobar la autorización antes de descargar y antes de armar el borrador. Un reinicio puede requerir reenviar la foto. El [lector local](../../apps/api/src/telegram-receipt.ts) conserva solo un importe inequívoco, la moneda y una etiqueta genérica opcional. El titular puede agregar el detalle y la cuenta en el pie de foto y debe confirmar la carga.
 
+## Ayuda externa opcional para las cifras
+
+La [migración 041](../../packages/database/migrations/041_telegram_ticket_ocr.sql) inicia la ayuda externa desactivada en todos los vínculos. El titular puede activarla tras verificar su contacto y habilitar fotos. La desactivación de la lectura de fotos también quita esa autorización.
+
+Con el permiso vigente, dos pasadas locales deben reconocer un único renglón de total y coincidir en moneda, cifras y coordenadas. Si persiste incertidumbre de reconocimiento o un separador duplicado, el [segmentador](../../apps/api/src/telegram-amount.ts) exige contexto de ticket, descarta señales de datos sensibles y aísla una fila de dígitos y su separador. Solo un PNG binario regenerado sin metadatos puede llegar al proveedor. Un ticket completo, una respuesta contradictoria o un texto libre no pueden completar ese mecanismo.
+
+El [worker](../../apps/worker-documents/src/telegram-ticket-ocr.ts) mantiene la única configuración de Z.ai y comparte los límites de costo y concurrencia con el procesamiento salarial. La API entrega el recorte cifrado por una tabla temporal de trabajo sin WAL. La clave de sesión se protege con la clave pública efímera del worker mediante RSA-OAEP y SHA-256. El recorte y la respuesta se cifran con AES-256-GCM y propósitos separados ligados al identificador del pedido. El worker consume el recorte al tomar la tarea y se registra como máximo un intento facturable por tarea. El borrador sigue requiriendo confirmación en el chat.
+
+La falta de autorización, disponibilidad o presupuesto deriva en revisión manual. La tabla de consumo conserva únicamente la contabilidad y el estado técnico de cada consulta, con origen `TELEGRAM_TICKET` y sin crear documentos, liquidaciones o trabajos salariales. Los controles de referencias compuestas siguen vigentes para los documentos.
+
 ## Alternativas
 
 Un bot común concentraría en una credencial la conversación de todos los titulares. Conservar el token para todos los chats ampliaría innecesariamente los secretos bajo custodia. Queda limitado a quienes activan las fotos. Los borradores persistentes ampliarían la retención de gastos sin confirmar.

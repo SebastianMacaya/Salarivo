@@ -15,12 +15,12 @@ test('Telegram conserva solo los datos de vinculación aplicables al estado actu
 
 test('Telegram expone solo el estado de las fotos y del teléfono del chat vinculado', () => {
   const connected = { status: 'connected', username };
-  for (const fields of [{ phone: 'unset' }, { photos: false, phone: 'verified' },
+  for (const fields of [{ phone: 'unset' }, { ticketAi: true, phone: 'verified', photos: true }, { photos: false, phone: 'verified' },
     { phone: 'required', activationPending: true }, { photos: true, activationPending: false, phone: 'verified' }]) {
     assert.deepEqual(telegramState({ ...connected, ...fields, link, token: 'qa', contact: 'omitido' }),
       { ...connected, ...fields });
   }
-  for (const fields of [{ phone: 'incorrecto' }, { photos: 'false' }, { activationPending: 1 }]) {
+  for (const fields of [{ phone: 'incorrecto' }, { photos: 'false' }, { ticketAi: 1 }, { activationPending: 1 }]) {
     assert.throws(() => telegramState({ ...connected, ...fields }));
   }
   assert.deepEqual(telegramState({ status: 'pending', username, photos: true, phone: 'verified' }),

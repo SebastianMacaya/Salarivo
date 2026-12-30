@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { cents, decimal } from "@salarivo/finance";
+import { confirmTicketAmount, payroll, ticketPage, type TicketPage } from "./telegram-amount.ts";
 
 export const telegramPhotoLimits = { bytes: 4 * 1024 * 1024, pixels: 12_000_000, side: 8192 } as const;
 const maxText = 48 * 1024;
@@ -92,6 +93,7 @@ function extract(text: string): Receipt | null | undefined {
   if (text.length > maxText) return null;
   const lines = text.normalize("NFKD").replace(/\p{M}/gu, "").toUpperCase().split(/\r?\n/)
     .map(s => s.trim().replace(/\s+/g, " ")).filter(Boolean);
+  if (lines.some(line => payroll.test(line))) return null;
   let result: Receipt | undefined;
   for (const [i, line] of lines.entries()) {
     const anchor = total.exec(line);
@@ -123,8 +125,8 @@ export function parseReceiptTotal(text: string): Receipt | null {
   return extract(text) ?? null;
 }
 
-// Called by the background queue only. No files, network requests or inherited credentials.
-export async function readTelegramReceipt(bytes: Buffer): Promise<Receipt | null> {
+// Called by the background queue only. The optional reader gets a numeric mask after both local attempts.
+export async function readTelegramReceipt(bytes: Buffer, fallback?: (crop: Buffer) => Promise<string | null>): Promise<Receipt | null> {
   const size = receiptJpegSize(bytes);
   if (!size) return null;
   const { width, height } = size;
@@ -132,11 +134,31 @@ export async function readTelegramReceipt(bytes: Buffer): Promise<Receipt | null
   const length = header.length + width * height;
   const image = await run(bytes, "djpeg", ["-strict", "-maxscans", "24", "-grayscale", "-pnm"], length);
   if (image?.length !== length || !image.subarray(0, header.length).equals(header)) return null;
+  let first: TicketPage | undefined;
   for (const mode of ["6", "4"]) {
-    const output = await run(image, "tesseract", ["stdin", "stdout", "-l", "spa", "--oem", "1", "--psm", mode], maxText);
+    const args = ["stdin", "stdout", "-l", "spa", "--oem", "1", "--psm", mode];
+    if (fallback) args.push("tsv");
+    const output = await run(image, "tesseract", args, fallback ? 256 * 1024 : maxText);
     if (!output) return null;
-    const result = extract(output.toString("utf8"));
-    if (result !== undefined) return result;
+    const text = output.toString("utf8");
+    const page: TicketPage | null = fallback ? ticketPage(text, width, height) : { text };
+    if (!page || page.text.length > maxText) return null;
+    const result = extract(page.text);
+    if (!fallback || !page.candidate?.uncertain) {
+      if (first?.candidate && (page.candidate?.digits !== first.candidate.digits ||
+        page.candidate?.currency !== first.candidate.currency)) return null;
+      if (result !== undefined) return result;
+    } else {
+      // A doubled punctuation mark sometimes replaces the decimal separator.
+      // Check the *entire* local ticket for conflicts before releasing a crop.
+      const checked = result ?? extract(page.text.replace(/([.,])([.,])(?=\d{2}$)/gm, "$1"));
+      if (!checked) return null;
+      if (first) {
+        const value = await confirmTicketAmount(first, page, image.subarray(header.length), width, fallback);
+        return value && receiptMoney(value)?.amount === checked.amount ? checked : null;
+      }
+    }
+    first = page;
   }
   return null;
 }

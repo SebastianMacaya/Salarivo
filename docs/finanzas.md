@@ -38,6 +38,8 @@ Para leer tickets, en **Gastos por Telegram** elegí **Configurar fotos**, ingre
 
 Enviá una foto clara por vez, como foto de Telegram, con el total visible. Agregá `merienda MP` o simplemente `MP` en el pie. Si omitís la cuenta se usa tu predeterminada cuando corresponde. Revisá el importe, la moneda y el detalle antes de tocar **Guardar**. La fecha corresponde al envío. Si hay varios totales distintos o resulta ilegible, escribí el gasto. La foto se descarta en Salarivo y el chat se administra en Telegram.
 
+En **Fotos de tickets → Ayuda de IA para el total** podés activar GLM-OCR de Z.ai para una segunda opinión. Solo se consulta si dos lecturas locales encuentran el mismo importe, la lectura deja dudas y se pueden aislar las cifras. El proveedor recibe únicamente esa imagen en blanco y negro. Si no hay un total claro, volvé a sacar la foto o cargá el gasto por texto. Podés desactivar esta ayuda y conservar el OCR local.
+
 ## 2. Registrar un gasto
 
 1. Tocá **+ Gasto** y escribí el importe. Podés usar coma para los centavos. La descripción es opcional.

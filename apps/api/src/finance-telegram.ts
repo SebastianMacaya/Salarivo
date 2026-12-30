@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { currentLegalAcknowledgementsSql, pool, withTransaction, type PoolClient } from "@salarivo/database";
 import { buenosAiresDate, emptyFinance, financialPeriod, parseQuickExpense, suggestCategory } from "@salarivo/finance";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { submitTicketCrop } from "./telegram-ticket-ocr.ts";
 import { readTelegramReceipt } from "./telegram-receipt.ts";
 import { botToken, object, openPhotoToken, protectToken, selectPhoto, telegramClient, TelegramPhotoQueue, type Photo } from "./telegram-photos.ts";
 import { financeOwnerGuard, saveBook } from "./finance-routes.ts";
@@ -120,7 +121,7 @@ function revoke(state: State, binding: string, all: boolean) {
 const say = (chat_id: number, text: string) => ({ method: "sendMessage", chat_id, text });
 
 async function preview(client: PoolClient, owner: string, event: Event & { kind: "message" | "photo" },
-  binding: string, drafts: Map<string, Draft>, receipt?: Receipt) {
+  binding: string, drafts: Map<string, Draft>, receipt?: Receipt, assisted = false) {
   const { text, chat, at } = event;
   if (text.startsWith("/") || (!text && !receipt)) return say(chat, help);
   const book = await client.query("SELECT revision FROM finance_books WHERE user_id = $1 FOR SHARE", [owner]);
@@ -169,7 +170,7 @@ async function preview(client: PoolClient, owner: string, event: Event & { kind:
   const shown = amount.replace(".", ",").replace(/\B(?=(\d{3})+,)/g, ".");
   const via = parsed.accountId ? "Cuenta indicada" : "Cuenta predeterminada";
   return {
-    ...say(chat, (receipt ? "Leí el ticket. Revisá el total.\n" : "") + label + " · " + currency + " " + shown + "\n" + via + " · " + date.split("-").reverse().join("/") +
+    ...say(chat, (assisted ? "GLM-OCR ayudó a leer el total. Revisalo.\n" : receipt ? "Leí el ticket. Revisá el total.\n" : "") + label + " · " + currency + " " + shown + "\n" + via + " · " + date.split("-").reverse().join("/") +
       "\n¿Lo guardás como gasto pagado? Tenés 10 minutos."),
     reply_markup: { inline_keyboard: [[
       { text: "Guardar", callback_data: "save:" + nonce }, { text: "Cancelar", callback_data: "cancel:" + nonce },
@@ -189,7 +190,7 @@ async function lockBinding(client: PoolClient, digest: Buffer) {
 }
 
 type PhotoWork = {
-  event: Event & { kind: "photo" }; file: Photo; owner: string; box: Buffer; secret: string;
+  event: Event & { kind: "photo" }; file: Photo; owner: string; box: Buffer; secret: string; ticketAi: boolean;
 };
 
 async function processPhoto(job: PhotoWork, options: Options, state: State) {
@@ -204,9 +205,15 @@ async function processPhoto(job: PhotoWork, options: Options, state: State) {
   if (!await withTransaction(active)) return;
   const bot = telegramClient(openPhotoToken(box, secret, owner), options);
   let receipt: Receipt | null = null;
+  let assisted = false;
+  async function readAmount(crop: Buffer) {
+    const result = await submitTicketCrop({ owner, binding: digest, box }, crop);
+    assisted = !!result;
+    return result;
+  }
   try {
     const bytes = await bot.photo(job.file);
-    try { receipt = await options.telegramReceipt(bytes); }
+    try { receipt = await options.telegramReceipt(bytes, job.ticketAi ? readAmount : undefined); }
     finally { bytes.fill(0); }
   } catch {
     // An unreadable ticket and a failed download both need a manual review, never a guessed total.
@@ -216,7 +223,7 @@ async function processPhoto(job: PhotoWork, options: Options, state: State) {
     if (!receipt || event.at < Date.now() - ttl) {
       return say(event.chat, "No pude confirmar un total único. Enviá una foto clara de un solo ticket o escribí el gasto. No se guardó nada.");
     }
-    return preview(client, owner, event, digest.toString("hex"), state.drafts, receipt);
+    return preview(client, owner, event, digest.toString("hex"), state.drafts, receipt, assisted);
   });
   if (result) {
     const { method: _method, ...message } = result;
@@ -281,7 +288,7 @@ async function receive(client: PoolClient, secret: string, body: unknown, state:
   if (event.kind === "photo") {
     if (!link.photo_token) return say(event.chat, "Activá las fotos en Finanzas → Ajustes → Gastos por Telegram.");
     if (!event.file || event.text.length > 300) return say(event.chat, "Enviá una sola foto de hasta 4 MB con un pie breve.");
-    schedule({ owner, event, file: event.file, box: link.photo_token, secret });
+    schedule({ owner, event, file: event.file, box: link.photo_token, secret, ticketAi: link.ticket_ai });
     return say(event.chat, "Estoy leyendo el ticket. Esperá el borrador antes de confirmar.");
   }
   if (event.kind === "message") {
@@ -326,14 +333,14 @@ export function registerTelegramRoutes(app: FastifyInstance, options: Options) {
   });
 
   async function status(owner: string) {
-    const result = await pool.query(`SELECT username,linked_at,secret_hash,photo_token IS NOT NULL AS photos,
+    const result = await pool.query(`SELECT username,linked_at,secret_hash,ticket_ai,photo_token IS NOT NULL AS photos,
         CASE WHEN NOT phone_required THEN 'unset' WHEN phone_verified_at > now()-interval '30 days'
         THEN 'verified' ELSE 'required' END AS phone FROM finance_telegram WHERE user_id=$1`, [owner]);
     const link = result.rows[0];
     if (!link) return { status: "disconnected" };
     if (!link.linked_at) return { status: "pending", username: link.username };
     const activation = state.pending.get(link.secret_hash.toString("hex"));
-    return { status: "connected", username: link.username, photos: link.photos, phone: link.phone,
+    return { status: "connected", username: link.username, photos: link.photos, phone: link.phone, ticketAi: link.ticket_ai,
       activationPending: !!activation && activation.expires > Date.now() };
   }
 
@@ -347,9 +354,18 @@ export function registerTelegramRoutes(app: FastifyInstance, options: Options) {
       if (binding) revoke(state, binding, true);
       return { data: { status: "disconnected" } };
     }
+    if (object(body) && body.action === "ticketAi" && typeof body.enabled === "boolean") {
+      const changed = await pool.query(`UPDATE finance_telegram SET ticket_ai=$2 WHERE user_id=$1
+        AND photo_token IS NOT NULL AND (NOT $2 OR phone_verified_at > now()-interval '30 days')`,
+        [owner, body.enabled]);
+      if (!changed.rowCount) throw new ApiError(409, "PHOTOS_REQUIRED", "Primero verificá tu teléfono y activá las fotos.");
+      if (!body.enabled) await pool.query("DELETE FROM telegram_ticket_ocr WHERE user_id=$1", [owner]);
+      return { data: await status(owner) };
+    }
     if (object(body) && body.action === "disablePhotos") {
-      const row = await pool.query("UPDATE finance_telegram SET photo_token=NULL WHERE user_id=$1 RETURNING secret_hash", [owner]);
+      const row = await pool.query("UPDATE finance_telegram SET photo_token=NULL, ticket_ai=false WHERE user_id=$1 RETURNING secret_hash", [owner]);
       if (row.rowCount) revoke(state, row.rows[0].secret_hash.toString("hex"), false);
+      await pool.query("DELETE FROM telegram_ticket_ocr WHERE user_id=$1", [owner]);
       return { data: await status(owner) };
     }
     if (object(body) && body.action === "photos" && typeof body.token === "string") {

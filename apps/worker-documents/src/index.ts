@@ -65,6 +65,7 @@ import { ocrEvidence, orchestrateExtraction, type ExtractionLayout, type OCRTrig
 import { fingerprintLayout } from './layout-fingerprint.ts';
 import { classifyDocumentCountry, resolveDocumentCountry, type ClassifiedDocumentCountry, type DocumentCountry,
   type DocumentCountryContext } from './document-country.ts';
+import { startTicketOcr } from './telegram-ticket-ocr.ts';
 import { recordOcrCacheHit, runBudgetedOcr } from './ocr-usage.ts';
 import {
   assertProductionStorageConfig,
@@ -3582,12 +3583,13 @@ async function main(): Promise<void> {
   process.once('SIGTERM', stop);
   const maintenance = maintenanceLoop(s3, config, abort.signal);
   const queue = queueSupervisor(s3, config, abort.signal);
+  const tickets = startTicketOcr(config.ocr, abort.signal);
   log('worker_maintenance_started', { schemaVersion });
   try {
-    await Promise.all([maintenance, queue]);
+    await Promise.all([maintenance, queue, tickets]);
   } finally {
     abort.abort();
-    await Promise.allSettled([maintenance, queue]);
+    await Promise.allSettled([maintenance, queue, tickets]);
     await pool.end().catch(() => undefined);
     s3.destroy();
   }

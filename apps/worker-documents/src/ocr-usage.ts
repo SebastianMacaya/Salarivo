@@ -10,12 +10,39 @@ export type OcrUsageContext = {
   config: OCRConfig;
 };
 
+type TicketContext = { ticketId: string; userId: string; provider: OCRProvider; config: OCRConfig };
+type UsageContext = OcrUsageContext | TicketContext;
+
 async function insertUsage(
-  client: PoolClient, context: OcrUsageContext, requestId: string,
+  client: PoolClient, context: UsageContext, requestId: string,
   status: 'RESERVED' | 'BLOCKED' | 'CACHE_HIT', errorCode: string | null,
 ): Promise<string> {
   const id = randomUUID();
-  const { job, provider, config } = context;
+  const { provider, config } = context;
+  if ('ticketId' in context) {
+    const result = await client.query(
+      `INSERT INTO ocr_provider_usage (
+         id, user_id, ticket_id, provider, model, provider_version, trigger_reason, request_id, status,
+         reserved_cost_usd, accounted_cost_usd, error_code, finished_at
+       )
+       SELECT $1, job.user_id, job.id, $4, $5, $6, 'TELEGRAM_TICKET', $7, $8,
+              CASE WHEN $8 = 'RESERVED' THEN $9::numeric * $10::integer ELSE 0 END,
+              CASE WHEN $8 = 'RESERVED' THEN $9::numeric * $10::integer ELSE 0 END,
+              $11, CASE WHEN $8 = 'RESERVED' THEN NULL ELSE now() END
+         FROM telegram_ticket_ocr job
+         JOIN finance_telegram t ON t.user_id = job.user_id AND t.secret_hash = job.binding
+         JOIN users owner ON owner.id = job.user_id
+        WHERE job.id = $2 AND job.user_id = $3 AND job.status = 'processing'
+          AND job.expires_at > clock_timestamp() AND owner.status = 'ACTIVE' AND owner.deleted_at IS NULL
+          AND t.ticket_ai AND t.photo_token IS NOT NULL AND t.chat_hash IS NOT NULL
+          AND t.phone_verified_at > clock_timestamp() - interval '30 days'`,
+      [id, context.ticketId, context.userId, provider.providerName, provider.model,
+        provider.providerVersion, requestId, status, config.reservationUsd, config.maxRetries + 1, errorCode],
+    );
+    if (result.rowCount !== 1) throw new OCRProviderError('OCR_JOB_NOT_AUTHORIZED');
+    return id;
+  }
+  const { job } = context;
   const result = await client.query(
     `INSERT INTO ocr_provider_usage (
        id, user_id, document_id, extraction_run_id, processing_job_id,
@@ -45,21 +72,27 @@ async function insertUsage(
   return id;
 }
 
-async function reserveOcrUsage(context: OcrUsageContext, requestId: string): Promise<string> {
+async function reserveOcrUsage(context: UsageContext, requestId: string): Promise<string> {
   const { config, provider } = context;
   const reservation = await withTransaction(async (client) => {
     // Serialize provider admission across workers, not the network request itself.
     await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('ocr:' || $1, 0))`, [provider.providerName]);
+    if ('ticketId' in context) {
+      // One terminal admission decision per photo. Retries, if allowed, run inside the reservation.
+      const prior = await client.query('SELECT 1 FROM ocr_provider_usage WHERE ticket_id = $1 AND user_id = $2',
+        [context.ticketId, context.userId]);
+      if (prior.rowCount) throw new OCRProviderError('OCR_ALREADY_ATTEMPTED');
+    }
     const acceptance = await client.query<{ acknowledged: boolean }>(
       `SELECT ${currentLegalAcknowledgementsSql('owner')} AS acknowledged FROM users owner WHERE owner.id = $1`,
-      [context.job.user_id],
+      ['ticketId' in context ? context.userId : context.job.user_id],
     );
     if (acceptance.rows[0]?.acknowledged !== true) {
       const error = 'OCR_LEGAL_ACCEPTANCE_REQUIRED';
       const id = await insertUsage(client, context, requestId, 'BLOCKED', error);
       return { id, error };
     }
-    const attempted = await client.query(
+    const attempted = 'runId' in context && await client.query(
       `SELECT 1 FROM ocr_provider_usage WHERE extraction_run_id = $1 AND provider = $2
        AND model = $3 AND provider_version = $4 AND status IN ('RESERVED', 'SUCCEEDED', 'FAILED') LIMIT 1`,
       [context.runId, provider.providerName, provider.model, provider.providerVersion],
@@ -72,8 +105,10 @@ async function reserveOcrUsage(context: OcrUsageContext, requestId: string): Pro
          OR (SELECT COALESCE(sum(accounted_cost_usd), 0) FROM ocr_provider_daily_costs
            WHERE provider = $1 AND usage_date >= date_trunc('month', now() AT TIME ZONE 'UTC')::date)
              + $2::numeric * $3::integer > $5::numeric AS budget_exceeded,
-         count(*) FILTER (WHERE status = 'RESERVED' AND EXISTS (
-             SELECT 1 FROM processing_jobs job WHERE job.id = processing_job_id AND job.execution_owner IS NOT NULL
+         count(*) FILTER (WHERE status = 'RESERVED' AND (
+           EXISTS (SELECT 1 FROM processing_jobs job WHERE job.id = processing_job_id AND job.execution_owner IS NOT NULL)
+           OR EXISTS (SELECT 1 FROM telegram_ticket_ocr ticket WHERE ticket.id = ticket_id
+             AND ticket.status = 'processing' AND ticket.expires_at > now())
          )) AS active_count,
          count(*) FILTER (WHERE status = 'FAILED' AND created_at > now() - interval '5 minutes'
              AND error_code IN ('OCR_TIMEOUT', 'OCR_RATE_LIMITED', 'OCR_PROVIDER_UNAVAILABLE', 'OCR_AUTH_FAILED')) AS recent_failures
@@ -82,7 +117,7 @@ async function reserveOcrUsage(context: OcrUsageContext, requestId: string): Pro
       [provider.providerName, config.reservationUsd, config.maxRetries + 1, config.dailyBudgetUsd, config.monthlyBudgetUsd],
     );
     const state = totals.rows[0]!;
-    const error = attempted.rowCount ? 'OCR_ALREADY_ATTEMPTED'
+    const error = attempted && attempted.rowCount ? 'OCR_ALREADY_ATTEMPTED'
       : state.budget_exceeded ? 'OCR_BUDGET_EXCEEDED'
       : Number(state.active_count) >= config.maxConcurrency ? 'OCR_CONCURRENCY_LIMIT'
       : Number(state.recent_failures) >= 5 ? 'OCR_CIRCUIT_OPEN' : null;
@@ -105,7 +140,7 @@ export async function recordOcrCacheHit(context: OcrUsageContext): Promise<void>
 }
 
 export async function runBudgetedOcr(
-  context: OcrUsageContext,
+  context: UsageContext,
   providerCall: (requestId: string) => Promise<OCRResult>,
 ): Promise<OCRResult> {
   if (!context.config.enabled || context.config.provider === 'disabled') throw new OCRProviderError('OCR_DISABLED');
@@ -149,4 +184,12 @@ export async function runBudgetedOcr(
     );
   });
   return result;
+}
+
+export async function runTicketOcr(
+  context: TicketContext,
+  extract: (requestId: string) => Promise<OCRResult>,
+): Promise<OCRResult> {
+  if (context.config.provider !== 'zai' || !context.provider.isEnabled()) throw new OCRProviderError('OCR_DISABLED');
+  return runBudgetedOcr(context, extract);
 }

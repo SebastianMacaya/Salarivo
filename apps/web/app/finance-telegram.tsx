@@ -5,7 +5,7 @@ import { telegramState, type TelegramState } from './finance-telegram-link';
 import styles from './finance-settings.module.css';
 
 type Props = { api: <T>(path: string, init?: RequestInit) => Promise<T> };
-type Action = { action: 'connect' | 'photos'; token: string } | { action: 'renew' | 'disconnect' | 'disablePhotos' };
+type Action = { action: 'ticketAi'; enabled: boolean } | { action: 'connect' | 'photos'; token: string } | { action: 'renew' | 'disconnect' | 'disablePhotos' };
 
 function TokenForm({ action, busy, update, cancel }: {
   action: 'connect' | 'photos'; busy: boolean; update: (action: Action) => void; cancel?: () => void;
@@ -128,7 +128,16 @@ export function FinanceTelegram({ api }: Props) {
           <h3>Fotos de tickets</h3>
           {state.photos && state.phone !== 'required' && <p role="status">Fotos activadas. Mandá la foto con un comentario como <strong>merienda MP</strong> o <strong>MP</strong>. Si omitís la cuenta, se usa la predeterminada cuando existe.</p>}
           {!state.photos && !state.activationPending && !configure && <p>Cargá el importe desde una foto. Para activar esta opción vas a confirmar tu número en el chat.</p>}
-          {(configure || state.photos) && <p>Telegram recibe los tickets. Salarivo los lee en sus servidores con reconocimiento de texto neuronal (OCR), sin enviarlos a otra IA, y descarta las fotos. El gasto se registra cuando tocás <strong>Guardar</strong>.</p>}
+          {(configure || state.photos) && <p>Telegram recibe los tickets. Salarivo intenta leer el total en sus servidores con reconocimiento de texto (OCR) y descarta la foto. El gasto se registra cuando tocás <strong>Guardar</strong>.</p>}
+          {state.photos && <div className={styles.stack}>
+            <h3>Ayuda de IA para el total</h3>
+            <p>Si la lectura local deja dudas y se pueden aislar las cifras, Salarivo envía solo ese recorte a GLM-OCR de Z.ai. El resto del ticket queda fuera de la consulta.</p>
+            <p role="status">{state.ticketAi ? 'Ayuda de IA activada' : 'Solo lectura local'}</p>
+            <button type="button" className="button secondary" disabled={busy || (!state.ticketAi && state.phone !== 'verified')}
+              onClick={() => update({ action: 'ticketAi', enabled: !state.ticketAi })}>
+              {state.ticketAi ? 'Desactivar ayuda de IA' : 'Activar ayuda de IA'}
+            </button>
+          </div>}
           {!state.photos && (configure
             ? <TokenForm action="photos" busy={busy} update={update} cancel={() => showForm(false)}/>
             : <button type="button" className="button secondary" disabled={busy} onClick={() => showForm(true)}>

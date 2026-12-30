@@ -3,6 +3,7 @@ import { assertSecureDatabaseUrl } from "./database-url.ts";
 import { runMigrations } from "./migrations.ts";
 
 export { loadMigrations, type Migration } from "./migrations.ts";
+export { isTicketCrop, openTicketBytes, sealTicketBytes } from "./ticket-envelope.ts";
 export { currentLegalAcknowledgementsSql } from "./legal-acceptance.ts";
 export {
   layoutAliasFields, validateLayoutAliases, findApprovedDocumentLayout, hasNewDocumentLayoutSql,
