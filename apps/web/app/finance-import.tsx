@@ -1,4 +1,5 @@
 'use client';
+import { MoneyRoute } from './finance-route';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { isCreditCard, type Currency, type FinanceData } from '@salarivo/finance';
@@ -323,6 +324,7 @@ function Row({ row, data, historical, edit }: {
     <div className={styles.line}>
       <div>
         <small>{location} · {lineKinds[row.kind]} {row.period && '· ' + row.period}</small>
+        {(existing || target) && <MoneyRoute data={data} record={(existing ?? target)!}/>}
         <strong>{row.label || 'Sin descripción'}</strong>
         <span>{row.date && row.date.split('-').reverse().join('/') + ' · '}{row.amountValue && row.currency ? money(row.amountValue, row.currency) : 'Importe o moneda por revisar'}
           {row.installment && ' · ' + row.installment + '/' + (row.total || '?')}</span>

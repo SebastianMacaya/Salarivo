@@ -4,6 +4,10 @@ El [catálogo local](../packages/finance/src/institutions.ts) contiene 36 entida
 
 La búsqueda admite siglas, marcas anteriores, tildes y variaciones en espacios y puntuación. Para los títulos de los resúmenes se comparan palabras completas. Cuando hay dos entidades distintas se omite la sugerencia. Una corrección manual o una selección explícita tiene prioridad.
 
+## Identidad de las operaciones
+
+El [componente de recorrido](../apps/web/app/finance-route.tsx) presenta ambos extremos con el mismo catálogo y las preferencias del titular. Las tarjetas conservan la marca de la red. El [reconocimiento local](../apps/web/app/finance-route-data.ts) separa los prefijos de procesadores y reconoce alias públicos sin transmitir descripciones. Cuando el catálogo no tiene un recurso de marca reutilizable se muestran iniciales o símbolos locales. Un alias solo afecta la presentación. Nunca asigna automáticamente categorías ni vincula operaciones.
+
 ## Referencias de la oferta en Argentina
 
 Revisión de diciembre de 2026. Las opciones representan usos frecuentes y permanecen editables. Las condiciones de contratación dependen de cada entidad.

@@ -148,4 +148,67 @@ export async function walletChecks({browser,visit,verifyWrites,click,input,chang
   await trigger('document.querySelector("button[aria-label=\'Ocultar importes\']")');
   assert.doesNotMatch(await browser.evaluate(page+'.outerHTML'),/7\.265\.318|65\.700|8946|Cuenta principal QA/);
   await shots('private');
+
+  // Carry the user's colour choice across screens. Test only in the isolated
+  // book and replay every write through the server validator.
+  const routed = structuredClone(after);
+  routed.cards.push({id:id(606),label:'Débito sintético QA',kind:'debit',accountId:id(61),
+    institutionId:'santander',network:'mastercard',last4:'7123'});
+  await visit(routed);
+  await browser.viewport(390,844);
+  await panel('accounts');
+  await click('Transferir');
+  await input('to',created.id);
+  await input('amount','400');
+  await input('reference','Recorrido QA');
+  await click('Fecha y comisión',dialog);
+  await input('fee','1,25');
+  assert.match(await text(dialog),/7\.264\.917,65/);
+  assert.match(await text(dialog),/66\.100,50/);
+  await submit();
+  await panel('movements');
+  const route = find(page,'[role="img"][aria-label="Cuenta principal QA → Billetera QA"]');
+  await browser.waitFor(route);
+  assert.equal(await browser.evaluate(route+'.querySelectorAll("img").length'),2);
+  assert.equal(await browser.evaluate('[...'+route+'.querySelectorAll("span")].some(e=>e.style.borderColor==="rgb(21, 79, 187)")'),true);
+  await click('Detalle de transferencia');
+  await browser.waitFor(page+'.innerText.includes("Recorrido QA")');
+  assert.match(await text(page),/Cambio en el dinero total/);
+  assert.doesNotMatch(await text(page),/8946/);
+  await click('Corregir transferencia');
+  assert.equal(await browser.evaluate(get('[name=reference]')+'.value'),'Recorrido QA');
+  await input('to',id(603));
+  await input('amount','415');
+  assert.match(await text(dialog),/7\.264\.902,65/);
+  assert.match(await text(dialog),/65\.700,50/);
+  assert.match(await text(dialog),/295,00/);
+  await layout('wallet-transfer-correction',390,true);
+  await submit('Confirmar corrección');
+  const corrected = await current();
+  assert.equal(corrected.transfers.length,2);
+  assert.equal(corrected.transfers[0].reversed,true);
+  assert.equal(corrected.transfers[1].at,corrected.transfers[0].at);
+  assert.equal(corrected.relations.at(-1).relatedId,corrected.transfers[1].id);
+  const summary = financeSummary(corrected,period);
+  assert.equal(summary.ARS.fees,'1.25');
+  assert.equal(summary.ARS.income,'0.00');
+  assert.equal(summary.accounts.find(a=>a.id===id(603)).amount,'295.00');
+  await click('+ Gasto');
+  await input('label','Colación privada QA');
+  await input('amount','54,32');
+  await trigger(get('button[aria-expanded][aria-label*=" · "]'));
+  await trigger('[...'+dialog+'.querySelectorAll("button")].find(b=>b.innerText.includes("Débito sintético QA"))');
+  assert.equal(await browser.evaluate(get('[name=account]')+'.value'),id(61));
+  assert.equal(await browser.evaluate(get('[name=instrumentId]')+'.value'),id(606));
+  await submit();
+  const withDebit = await current();
+  assert.equal(withDebit.payments.at(-1).instrumentId,id(606));
+  assert.equal(financeSummary(withDebit,period).accounts.find(a=>a.id===id(61)).amount,'7264848.33');
+  await click('Detalle y pagos',account('Colación privada QA'));
+  await browser.waitFor(page+'.innerText.includes("Débito sintético QA")');
+  assert.doesNotMatch(await text(page),/7123/);
+  await shots('route-debit');
+  await trigger('document.querySelector("button[aria-label=\'Ocultar importes\']")');
+  assert.doesNotMatch(await browser.evaluate(page+'.outerHTML'),/Recorrido QA|Colación privada QA|Débito sintético QA|Cuenta principal QA|Billetera QA|54,32|7123/);
+  await verifyWrites(routed);
 }

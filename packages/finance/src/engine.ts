@@ -202,7 +202,7 @@ export function isCardLine(row: Movement): boolean {
   return Boolean(row.cardId) && ["purchase", "installment", "refund", "adjustment"].includes(row.kind);
 }
 
-function cycleKey(row: Movement): string {
+export function cycleKey(row: Movement): string {
   return `${row.period}:${row.currency}:${row.cardId}`;
 }
 

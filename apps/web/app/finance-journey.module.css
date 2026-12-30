@@ -1,0 +1,88 @@
+.body, .timeline, .choices, .step > summary, .proposal, .conversion {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.body :is(button, summary) { min-height: 44px; }
+.body label { min-width: 0; }
+.body :is(input,select) { width: 100%; }
+.timeline { padding: 0; list-style: none; margin: 0; gap: 0; }
+.timeline li {
+  display: grid;
+  grid-template-columns: 32px minmax(0,1fr);
+  gap: 10px;
+  position: relative;
+  min-width: 0;
+  padding-block-end: 12px;
+}
+.timeline li:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  inset: 26px auto -4px 15px;
+  width: 2px;
+  background: var(--line);
+}
+.number {
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  align-self: start;
+  position: relative;
+  min-height: 32px;
+  background: var(--green-soft);
+  color: var(--green-dark);
+  border-radius: 50%;
+  font-size: 13px;
+}
+.step, .choices button[aria-pressed], .proposal {
+  min-width: 0;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  text-align: left;
+}
+.step > summary { gap: 6px; }
+.step > summary::-webkit-details-marker { display: none; }
+.caption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 530;
+}
+.caption::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  margin: 0 4px 4px;
+  flex: none;
+  transform: rotate(45deg);
+}
+.step[open] .caption::after { transform: rotate(225deg); margin-bottom: 0; }
+.step > .body { border-top: 1px solid var(--line); padding-block: 10px; }
+.choices { max-height: 320px; overflow-y: auto; padding: 3px; }
+.choices button[aria-pressed] {
+  color: inherit;
+  font: inherit;
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 4px;
+  cursor: pointer;
+  padding: 10px;
+}
+.choices button[aria-pressed="true"] { border-color: var(--green); background: var(--green-soft); box-shadow: inset 3px 0 var(--green); }
+.proposal { padding-block: 12px; }
+.conversion { padding: 10px; background: var(--green-soft); color: var(--green-dark); border-radius: 10px; }
+@media(max-width: 520px) {
+  .timeline li { gap: 6px; grid-template-columns: 24px minmax(0,1fr); }
+  .number { min-height: 24px; font-size: 11px; }
+  .timeline li:not(:last-child)::before { left: 11px; top: 20px; }
+  .step, .proposal { padding-inline: 8px; }
+}

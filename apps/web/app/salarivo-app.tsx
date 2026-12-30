@@ -1332,7 +1332,7 @@ function PrivateApp({ user, authNotice, onAuthNoticeDismiss, onUserChanged, onLo
         {section === 'summary' && !user.primaryCountryConfirmedAt && !countryDismissed && <div className="page country-onboarding"><CountrySettings api={api} dismissible onDismiss={() => setCountryDismissed(true)} onConfirmed={(profile) => onUserChanged({ ...user, primaryCountryCode: profile.primaryCountryCode, primaryCountryConfirmedAt: profile.primaryCountryConfirmedAt })} /></div>}
         {section === 'summary' && <Summary key={refreshKey} user={user} onNavigate={navigate} />}
         {section === 'finance' && <Suspense fallback={<div className="page" role="status">Cargando finanzas…</div>}>
-          <Finance key={user.id} ownerId={user.id} api={api} runSensitive={sensitiveActions.runSensitive} onUploadReceipt={() => navigate('import')} onBusyChange={setImportBusy} />
+          <Finance key={user.id} ownerId={user.id} api={api} runSensitive={sensitiveActions.runSensitive} onUploadReceipt={() => navigate('import')} viewReceipt={documentId => navigate('history', { tab: 'documents', documentId })} onBusyChange={setImportBusy} />
         </Suspense>}
         {section === 'jobs' && <Employments key={refreshKey} primaryCountryCode={user.primaryCountryCode} selectedLocation={ownerLocation} onNavigate={navigate} runSensitive={sensitiveActions.runSensitive} />}
         {section === 'import' && <Importer onNavigate={navigate} onBusyChange={setImportBusy} onDone={() => setRefreshKey((n) => n + 1)} />}

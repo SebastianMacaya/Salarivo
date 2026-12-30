@@ -4,7 +4,7 @@ import { confirmTicketAmount, payroll, ticketPage, type TicketPage } from "./tel
 
 export const telegramPhotoLimits = { bytes: 4 * 1024 * 1024, pixels: 12_000_000, side: 8192 } as const;
 const maxText = 48 * 1024;
-type Receipt = { amount: string; currency: "ARS" | "USD"; label?: string };
+type Receipt = { amount: string; currency: "ARS" | "USD"; label?: string; clues?: ReturnType<typeof receiptClues> };
 
 // Baseline or progressive 8-bit JPEG only. Bound the frame before allocating pixels.
 // djpeg subsequently validates the stream and strips all metadata.
@@ -92,11 +92,65 @@ function receiptMoney(line: string): Receipt | null {
   return total > 0n ? { amount: decimal(total), currency } : null;
 }
 
-const total = /^(?:TOTAL(?: A PAGAR| PAGADO| DE LA COMPRA| FINAL)?|(?:IMPORTE|MONTO)(?: TOTAL| PAGADO)?|PAGASTE)(?=$|[ $:])\s*:?\s*/;
-const paid = /^(?:PAGO APROBADO|COMPROBANTE DE PAGO|PAGO REALIZADO|YA PAGASTE)$/;
+const total = /^(?:TOTAL(?: A PAGAR| PAGADO| DE LA COMPRA| FINAL)?|(?:IMPORTE|MONTO)(?: TOTAL| PAGADO| TRANSFERIDO)?|PAGASTE|TRANSFERISTE)(?=$|[ $:])\s*:?\s*/;
+const paid = /^(?:PAGO (?:APROBADO|REALIZADO|EXITOSO)|COMPROBANTE DE (?:PAGO|TRANSFERENCIA)|TRANSFERENCIA (?:REALIZADA(?: CON EXITO)?|EXITOSA)|YA PAGASTE)$/;
+
+const months = "ENERO FEBRERO MARZO ABRIL MAYO JUNIO JULIO AGOSTO SEPTIEMBRE OCTUBRE NOVIEMBRE DICIEMBRE".split(" ");
+const paymentDate = /^(?:(?:FECHA(?: Y HORA)?(?: DE(?: LA|L)? (?:PAGO|TRANSFERENCIA|OPERACION))?|LUNES|MARTES|MIERCOLES|JUEVES|VIERNES|SABADO|DOMINGO)[:, ]+)?(\d{1,2})(?:[./-](\d{1,2})[./-]| DE ([A-Z]+) DE )(\d{4})\b/;
+const services = new Map(Object.entries({
+  LUZ: "Luz", ELECTRICIDAD: "Luz", ELECTRICA: "Luz", GAS: "Gas", AGUA: "Agua", INTERNET: "Internet",
+  TELEFONIA: "Telefonía", ALQUILER: "Alquiler", EXPENSAS: "Expensas", PRESTAMO: "Préstamo",
+}));
+const payee = /^(?:PARA|DESTINATARIO|BENEFICIARIO|DESTINO|COMERCIO|EMPRESA|PROVEEDOR|PAGASTE A|TRANSFERISTE A|CONCEPTO|SERVICIO|MOTIVO)(?:$|[: ]+)/;
+const ignore = /\b(?:DEL|LOS|LAS|POR|CON|PAGO|PAGOS|COMPRA|GASTO|CUOTA|TARJETA|TICKET|FACTURA|NRO|BANCO|CREDITO|DEBITO|MONTO|IMPORTE|TOTAL|MERCADO ?PAGO|COMPROBANTE|SERVICIOS?|EFECTIVO|PAGADO|PAGASTE|TRANSFERENCIA|SRL|SAS|ARS|USD)\b/g;
+function nameWords(value: string) {
+  return value.normalize("NFKD").replace(/\p{M}/gu, "").toUpperCase().replace(/[^A-Z]+/g, " ")
+    .replace(ignore, " ").split(" ").filter(w => w.length >= 3 && !months.includes(w));
+}
+
+// Only compare local recipient/header words. The caller receives a predicate, never
+// the name or OCR text. An explicit recipient overrides a wallet or sender heading.
+function receiptClues(lines: string[]) {
+  const dates = new Set<string>();
+  const recipients: string[] = [], headings: string[] = [];
+  let ambiguous = false, paymentDocument = false, sender = false;
+  for (const [i, line] of lines.entries()) {
+    const date = paymentDate.exec(line);
+    if (date) {
+      const month = date[2] ?? String(months.indexOf(date[3]!) + 1);
+      const iso = date[4] + "-" + month.padStart(2, "0") + "-" + date[1]!.padStart(2, "0");
+      if (!Number.isFinite(Date.parse(iso)) || new Date(iso).toISOString().slice(0, 10) !== iso) ambiguous = true;
+      else dates.add(iso);
+      continue;
+    }
+    if (paid.test(line) || /\b(?:TRANSFERENCIA|TRANSFERISTE|PAGASTE|PAGADO)\b/.test(line)) paymentDocument = true;
+    if (/^(?:DE|DESDE|ORIGEN|REMITENTE|CLIENTE|TITULAR|PAGADOR|PAGASTE CON|CON|MEDIO DE PAGO|FORMA DE PAGO|TARJETA|VISA|MASTERCARD|CUENTA)\b/.test(line)) sender = true;
+    if (i > 60) continue;
+    const prefix = payee.exec(line);
+    const name = prefix ? line.slice(prefix[0].length) || lines[i + 1] : line;
+    if (!name || name.length > 160 || /@|\b(?:CUIL|DNI|CUIT|CBU|CVU|ALIAS|CUENTA|CLIENTE|TITULAR|DOMICILIO|FECHA|DIRECCION|TELEFONO|OPERACION)\b/.test(name)) continue;
+    if (prefix) recipients.push(name);
+    else if (!sender && i < 4 && !paid.test(line) && !total.test(line)) headings.push(name);
+  }
+  const names = (recipients.length ? recipients : headings).map(nameWords);
+  const tags = new Set(names.flatMap(words => words.flatMap(w => services.get(w) ?? labels.get(w) ?? [])));
+  const date = dates.values().next().value;
+  return {
+    ...(date && { date }), ambiguous: ambiguous || dates.size > 1 || tags.size > 1, paymentDocument,
+    match(value: string) {
+      const words = nameWords(value);
+      if (!words.length) return;
+      if (words.length === 1 && services.has(words[0]!) && tags.size === 1 && tags.has(services.get(words[0]!)!)) {
+        return services.get(words[0]!);
+      }
+      if (!names.some(name => words.every(w => name.includes(w)))) return;
+      return tags.size === 1 ? tags.values().next().value : "Destinatario del comprobante";
+    },
+  };
+}
 
 // undefined allows a different page segmentation. Conflicts are final, even on retry.
-function extract(text: string): Receipt | null | undefined {
+function extract(text: string, identify = false): Receipt | null | undefined {
   if (text.length > maxText) return null;
   const lines = text.normalize("NFKD").replace(/\p{M}/gu, "").toUpperCase().split(/\r?\n/)
     .map(s => s.trim().replace(/\s+/g, " ")).filter(Boolean);
@@ -111,7 +165,7 @@ function extract(text: string): Receipt | null | undefined {
     } else if (paid.test(line)) {
       // Wallet receipts may print a date between the heading and the charge.
       value = lines[i + 1] ?? "";
-      if (/^\d{1,2}(?: DE [A-Z]+ DE |[/-]\d{1,2}[/-])\d{4}\b/.test(value)) value = lines[i + 2] ?? "";
+      if (paymentDate.test(value)) value = lines[i + 2] ?? "";
       if (!/^(?:\$|US\$|U\$S|USD\b|ARS\b|AR\$)/.test(value)) continue;
     } else continue;
     // Exclude taxes, subtotals, tendered cash and other unrelated fields.
@@ -121,6 +175,7 @@ function extract(text: string): Receipt | null | undefined {
     result = next;
   }
   if (!result) return undefined;
+  if (identify) result.clues = receiptClues(lines);
   for (const line of lines.slice(0, 4)) {
     const label = labels.get(line.split(" ")[0]!);
     if (label) return { ...result, label };
@@ -128,12 +183,13 @@ function extract(text: string): Receipt | null | undefined {
   return result;
 }
 
-export function parseReceiptTotal(text: string): Receipt | null {
-  return extract(text) ?? null;
+export function parseReceiptTotal(text: string, identify = false): Receipt | null {
+  return extract(text, identify) ?? null;
 }
 
 // Called by the background queue only. The optional reader gets a numeric mask after both local attempts.
-export async function readTelegramReceipt(bytes: Buffer, fallback?: (crop: Buffer) => Promise<string | null>): Promise<Receipt | null> {
+export async function readTelegramReceipt(bytes: Buffer, fallback?: (crop: Buffer) => Promise<string | null>,
+  identify = false): Promise<Receipt | null> {
   const size = receiptJpegSize(bytes);
   if (!size) return null;
   const { width, height } = size;
@@ -150,7 +206,7 @@ export async function readTelegramReceipt(bytes: Buffer, fallback?: (crop: Buffe
     const text = output.toString("utf8");
     const page: TicketPage | null = fallback ? ticketPage(text, width, height) : { text };
     if (!page || page.text.length > maxText) return null;
-    const result = extract(page.text);
+    const result = extract(page.text, identify);
     if (!fallback || !page.candidate?.uncertain) {
       if (first?.candidate && (page.candidate?.digits !== first.candidate.digits ||
         page.candidate?.currency !== first.candidate.currency)) return null;
@@ -158,7 +214,7 @@ export async function readTelegramReceipt(bytes: Buffer, fallback?: (crop: Buffe
     } else {
       // A doubled punctuation mark sometimes replaces the decimal separator.
       // Check the *entire* local ticket for conflicts before releasing a crop.
-      const checked = result ?? extract(page.text.replace(/([.,])([.,])(?=\d{2}$)/gm, "$1"));
+      const checked = result ?? extract(page.text.replace(/([.,])([.,])(?=\d{2}$)/gm, "$1"), identify);
       if (!checked) return null;
       if (first) {
         const value = await confirmTicketAmount(first, page, image.subarray(header.length), width, fallback);

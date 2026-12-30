@@ -39,6 +39,7 @@ const currentPeriod = (data: FinanceData) => financialPeriod(buenosAiresDate(), 
 type Props = AttachmentServices & {
   ownerId: string;
   onUploadReceipt: () => void;
+  viewReceipt: Workspace['viewReceipt'];
 };
 
 export default function Finance(props: Props) {
@@ -87,7 +88,7 @@ export default function Finance(props: Props) {
     </div>;
 }
 
-function Board({ data, api, onBusyChange, onUploadReceipt, setData, refresh }: Props & {
+function Board({ data, api, onBusyChange, onUploadReceipt, viewReceipt, setData, refresh }: Props & {
   data: FinanceData; setData: (next: FinanceData) => void; refresh: () => void;
 }) {
   const { enabled: hidden } = usePrivacyMode();
@@ -173,7 +174,7 @@ function Board({ data, api, onBusyChange, onUploadReceipt, setData, refresh }: P
   }
   const group = panel === 'habitImport' ? insights : payments.includes(panel) ? payments : insights.includes(panel) ? insights : undefined;
   const timed = !['summary', 'accounts', 'commitments', 'categories'].includes(panel) && !(panel === 'movements' && filters.allPeriods);
-  const workspace: Workspace = { data, summary, period, save, busy, open, navigate, rentals };
+  const workspace: Workspace = { data, summary, period, save, busy, open, navigate, rentals, viewReceipt };
   const controls = { data, period, save, busy: busy || stale };
   const problem = alert && <div className="message error" role="alert">{alert}{' '}
     {stale && <button type="button" className="text-button" onClick={refresh}>Actualizar datos</button>}</div>;

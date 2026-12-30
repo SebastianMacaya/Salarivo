@@ -9,11 +9,12 @@ type Props = {
   workspace: Pick<Workspace,'data'|'summary'>; accounts?: Account[]; cards?: Card[];
   label: string; name?: string; value?: string; empty?: string; required?: boolean; disabled?: boolean;
   onChange: (value:string)=>void; onCredit?: (id:string)=>void; spending?: boolean;
+  instrumentId?: string;
   otherCurrency?: Account[]; onSwitch?: (a:Account)=>void;
 };
 const types = {bank:'Cuenta bancaria',wallet:'Billetera',cash:'Efectivo',investment:'Inversión',other:'Cuenta'};
 const normalize = (name:string)=>name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
-export function SourcePicker({workspace:{data,summary},accounts,cards,label,name,value,empty,required,disabled,onChange,onCredit,spending,otherCurrency=[],onSwitch}:Props) {
+export function SourcePicker({workspace:{data,summary},accounts,cards,label,name,value,empty,required,disabled,onChange,onCredit,spending,instrumentId,otherCurrency=[],onSwitch}:Props) {
   const {enabled:hidden} = usePrivacyMode();
   const [open,show] = useState(false);
   const [q,search] = useState('');
@@ -27,11 +28,14 @@ export function SourcePicker({workspace:{data,summary},accounts,cards,label,name
     for(const t of data.transfers) if(!t.reversed){ touch(t.fromId,t.at); touch(t.toId,t.at); }
   }
   const rows: (Account|Card)[] = accounts ?? cards ?? [];
-  const selected = rows.find(a=>a.id===value);
+  const [instrument, setInstrument] = useState(instrumentId);
+  function selectAccount(key:string, card?:string) { setInstrument(card); onChange(key); }
   const shown = !hidden && !data.settings[0]?.hideLast4;
   const credit = onCredit ? data.cards.filter(c=>isCreditCard(c) && !c.archived && (!c.status||c.status==='active')) : [];
   const linked = spending ? data.cards.filter(c=>c.kind && c.kind!=='credit' && !c.archived && (!c.status||c.status==='active') &&
     accounts?.some(a=>a.id===c.accountId)) : [];
+  const used = linked.find(c=>c.id===instrument && c.accountId===value);
+  const selected = used ?? rows.find(a=>a.id===value);
   const balances = new Map(summary.accounts.map(a=>[a.id,a]));
   const detail = (a:Account|Card) => {
     const account = 'currency' in a ? a : accounts?.find(b=>b.id===a.accountId);
@@ -57,14 +61,15 @@ export function SourcePicker({workspace:{data,summary},accounts,cards,label,name
     items.filter(a=>normalize([a.label,a.bank,institutionOf(a)?.name,'currency' in a?a.alias:a.network,
       'currency' in a ? a.currency : '',shown?a.last4:''].join(' ')).includes(normalize(q.trim())))
       .sort((a,b)=>(last.get(b.id)??'').localeCompare(last.get(a.id)??'')),
-  ).map(a=><button key={a.id} className={s.selected} type="button" aria-pressed={value===a.id}
+  ).map(a=><button key={a.id} className={s.selected} type="button" aria-pressed={selected?.id===a.id}
     onClick={()=>{close();select(a.id);}}>{detail(a)}</button>);
   return <div className={s.source} onKeyDown={event=>{
     if(event.key==='Escape' && open){ event.preventDefault();event.stopPropagation();close(); }
   }}>
+    {used && <input type="hidden" name="instrumentId" value={used.id}/>}
     <label htmlFor={uid+"-show"}>{label}</label>
     <select aria-label={label} className={s.native} tabIndex={-1} required={required} value={value??''} disabled={disabled} name={name}
-      onInvalid={()=>{show(true);control.current?.focus();}} onChange={e=>{close();onChange(e.target.value);}}>
+      onInvalid={()=>{show(true);control.current?.focus();}} onChange={e=>{close();selectAccount(e.target.value);}}>
       {empty!==undefined && <option value="">{empty}</option>}
       {rows.map(a=><option key={a.id} value={a.id}>{a.label}{'currency' in a && ' · '+a.currency}</option>)}
     </select>
@@ -75,12 +80,12 @@ export function SourcePicker({workspace:{data,summary},accounts,cards,label,name
     {open && <div className={s.options}>
       {rows.length+credit.length+linked.length+otherCurrency.length>5 && <input type="search" placeholder="Buscar por nombre o entidad" aria-label="Buscar medio de pago"
         value={q} onChange={e=>search(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')e.preventDefault();}}/>}
-      {empty && !required && <button className={s.selected} type="button" onClick={()=>{close();onChange('');}}>{empty}</button>}
+      {empty && !required && <button className={s.selected} type="button" onClick={()=>{close();selectAccount('');}}>{empty}</button>}
       {!!(credit.length+linked.length) && <strong>Desde tu saldo</strong>}
-      {options(rows,onChange)}
-      {options(linked,id=>onChange(linked.find(c=>c.id===id)!.accountId!))}
+      {options(rows,selectAccount)}
+      {options(linked,id=>selectAccount(linked.find(c=>c.id===id)!.accountId!,id))}
       {onSwitch && !!otherCurrency.length && <><strong>Cambiar moneda a {otherCurrency[0].currency}</strong>
-        {options(otherCurrency,id=>onSwitch(otherCurrency.find(a=>a.id===id)!))}</>}
+        {options(otherCurrency,id=>{setInstrument(undefined);onSwitch(otherCurrency.find(a=>a.id===id)!);})}</>}
       {!!credit.length && onCredit && <><strong>Crédito · pagás con el resumen</strong>{options(credit,onCredit)}</>}
     </div>}
   </div>;

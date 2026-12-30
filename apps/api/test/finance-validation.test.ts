@@ -23,6 +23,53 @@ function submit(changes: object, previous = emptyFinance()) {
 const summary = (data: FinanceData) => financeSummary(data, period, { asOf: now });
 const ledger = () => submit({ accounts: [account, foreign], balances: [opening], movements: [hold] });
 
+test("debit and prepaid instruments never create a second balance and follow the payment account", () => {
+  const second = { ...account, id: randomUUID() };
+  const card = { id: randomUUID(), label: "Tarjeta de prueba", kind: "debit", accountId: account.id };
+  const expense = { ...hold, id: randomUUID(), certainty: "confirmed" };
+  const payment = { id: randomUUID(), accountId: account.id, movementId: expense.id, amount: "15.10",
+    at: now, instrumentId: card.id };
+  const base = submit({ cards: [card], movements: [expense], accounts: [second] }, ledger());
+  const data = submit({ payments: [payment] }, base);
+  assert.equal(summary(data).ARS.balance, "299.90");
+  assert.equal(summary(submit({ cards: [{ ...card, archived: true }] }, data)).ARS.balance, "299.90");
+  assert.equal(summary(submit({ cards: [{ ...card, kind: "prepaid" }], payments: [payment] }, base)).ARS.balance, "299.90");
+  assert.throws(() => submit({ payments: [{ ...payment, instrumentId: randomUUID() }] }, base), FinanceError);
+  assert.throws(() => submit({ payments: [{ ...payment, accountId: second.id }] }, base), FinanceError);
+  for (const patch of [{ kind: "credit" }, { status: "paused" }, { status: "expired" }, { archived: true }]) {
+    assert.throws(() => submit({ payments: [payment], cards: [{ ...card, ...patch }] }, base), FinanceError);
+  }
+  assert.throws(() => submit({ cards: [{ ...card, accountId: second.id }] }, data), FinanceError);
+  const reversed = submit({ payments: [{ ...payment, reversed: true }] }, data);
+  assert.equal(summary(reversed).ARS.balance, "315.00");
+});
+
+test("relations allow only unique pairs of local operations and never modify a posting", () => {
+  const destination = { ...account, id: randomUUID() };
+  const transfer = { id: randomUUID(), fromId: account.id, toId: destination.id, amount: "6", received: "6", at,
+    reference: "Transferencia de prueba" };
+  const relation = { id: randomUUID(), recordId: transfer.id, relatedId: hold.id, kind: "route", status: "confirmed" };
+  const base = submit({ accounts: [destination], transfers: [transfer] }, ledger());
+  const data = submit({ relations: [relation] }, base);
+  assert.deepEqual(summary(data).ARS, summary(base).ARS);
+  assert.deepEqual(summary(submit({ relations: [{ ...relation, status: "removed" }] }, data)).ARS, summary(base).ARS);
+  for (const reference of ["x".repeat(101), "0".repeat(16), "PIN 0000"]) {
+    assert.throws(() => submit({ transfers: [{ ...transfer, reference, id: randomUUID() }] }, base), FinanceError);
+  }
+  for (const relatedId of [transfer.id, account.id, opening.id, relation.id, randomUUID()]) {
+    assert.throws(() => submit({ relations: [{ ...relation, id: randomUUID(), relatedId }] }, data), FinanceError);
+  }
+  for (const patch of [{ kind: "review" }, { status: "unknown" }, { relatedId: undefined }, { kind: "unknown" }]) {
+    assert.throws(() => submit({ relations: [{ ...relation, ...patch }] }, base), FinanceError);
+  }
+  assert.throws(() => submit({ relations: [{ ...relation, id: randomUUID(), recordId: hold.id,
+    relatedId: transfer.id, status: "rejected" }] }, data), FinanceError);
+  const review = { id: randomUUID(), recordId: hold.id, kind: "review", status: "deferred" };
+  const marked = submit({ relations: [review] }, data);
+  assert.throws(() => submit({ relations: [{ ...review, id: randomUUID() }] }, marked), FinanceError);
+  assert.equal(submit({ relations: [{ ...review, status: "removed" }] }, marked).relations.length, 2);
+});
+
 test("wallet appearance, preferred accounts and issuer metadata survive a book revision independently of balances", () => {
   const settings = { id: randomUUID(), mode: "calendar", businessDays: 1, holidays: [], workdays: [],
     paydays: [], carry: true, accountView: "compact", hideLast4: true, expenseAccountId: account.id, incomeAccountId: foreign.id };

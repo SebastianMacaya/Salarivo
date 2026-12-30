@@ -273,6 +273,8 @@ try {
     if (!scenario || scenario === 'assets') await (await import('./finance-assets-browser.mjs')).assetScenarios(tools);
     if (!scenario || scenario === 'wallet-cards') await (await import('./finance-wallet-card-browser.mjs')).walletCards(tools);
     if (!scenario || scenario === 'wallet') await (await import('./finance-wallet-browser.mjs')).walletChecks(tools);
+    if (!scenario || scenario === 'flow') await (await import('./finance-flow-browser.mjs')).flowChecks(tools);
+    if (!scenario || scenario === 'journey') await (await import('./finance-journey-browser.mjs')).journeyChecks(tools);
     if (!scenario || scenario === 'screens') await responsiveChecks();
     if (!scenario || scenario === 'actions') {
       await calendarSelection();

@@ -37,6 +37,47 @@ test("unrelated, ambiguous, incomplete and unsafe OCR does not suggest a payment
   ]) assert.equal(parseReceiptTotal(text), null);
 });
 
+test("a bare receipt compares only the payee and the local payment date without exposing OCR", () => {
+  const ticket = [
+    "Comprobante de transferencia", "Domingo, 12 de julio de 2026, 10:00 hs", "$ 3.500",
+    "De", "Kiosco Ejemplo", "Cuenta emisora", "Para", "Eléctrica Austral S.A.", "Alias privado", "CBU 999999999",
+  ].join("\n");
+  const read = parseReceiptTotal(ticket, true);
+  assert.equal(read?.amount, "3500.00");
+  assert.equal(read?.clues?.date, "2026-07-12");
+  assert.equal(read?.clues?.paymentDocument, true);
+  assert.equal(read?.clues?.ambiguous, false);
+  assert.equal(read?.clues?.match("Electrica Austral"), "Luz");
+  assert.equal(read?.clues?.match("Luz"), "Luz");
+  for (const name of ["Electricidad del Centro", "Kiosco", "Cliente", "Banco", "Cuenta emisora", "Alias privado", "CBU"]) {
+    assert.equal(read?.clues?.match(name), undefined);
+  }
+  assert.doesNotMatch(JSON.stringify(read), /Austral|Ejemplo|CBU|999999999|privado|Kiosco/i);
+  assert.equal(parseReceiptTotal(ticket)?.clues, undefined);
+  assert.equal(parseReceiptTotal("SUELDO\n" + ticket, true), null);
+});
+
+test("local clues support private merchants, detect conflicting dates and reject vague evidence", () => {
+  const receipt = "TICKET\nBazar Santa Lucía\nTotal: USD 8.10";
+  const clues = parseReceiptTotal(receipt, true)?.clues;
+  assert.ok(clues && !clues.paymentDocument && !clues.date);
+  assert.equal(clues.match("Bazar Santa Lucia"), "Destinatario del comprobante");
+  assert.equal(clues.match("Bazar Santa Luisa"), undefined);
+  assert.equal(clues.match("Ticket de compra"), undefined);
+  assert.equal(parseReceiptTotal(receipt + "\nFecha de pago: 4/2/2024\nVencimiento 05/02/2024", true)?.clues?.date, "2024-02-04");
+  for (const date of ["30/02/2024", "1/04/2025\n2/04/2025", "29 de febrero de 2025"]) {
+    assert.equal(parseReceiptTotal(receipt + "\n" + date, true)?.clues?.ambiguous, true);
+  }
+  assert.equal(parseReceiptTotal("Comprobante de pago\n$ 123\nServicio: gas natural", true)?.clues?.match("Gas"), "Gas");
+  assert.equal(parseReceiptTotal("Total $ 1\nServicio: luz\nConcepto: gas", true)?.clues?.ambiguous, true);
+  assert.equal(parseReceiptTotal("Total $50\nCliente: Alquiler\nDestino: Agua", true)?.clues?.match("Alquiler"), undefined);
+  assert.equal(parseReceiptTotal("Pago aprobado\n$ 500\nTarjeta Visa", true)?.clues?.match("Visa"), undefined);
+  const wallet = parseReceiptTotal("Pago realizado\nFecha de la operación: 20.09.2026\n$ 50\nPagaste con Banco QA\nPara: Agua", true);
+  assert.equal(wallet?.clues?.date, "2026-09-20");
+  assert.equal(wallet?.clues?.match("Agua"), "Agua");
+  assert.equal(parseReceiptTotal("Transferiste $1234\nPara: Ejemplo", true)?.clues?.paymentDocument, true);
+});
+
 function frame(width: number, height: number, marker = 0xc0) {
   const bytes = Buffer.from([0xff, 0xd8, 0xff, marker, 0, 11, 8, 0, 0, 0, 0, 1, 1, 0x11, 0, 0xff, 0xd9]);
   bytes.writeUInt16BE(height, 7);

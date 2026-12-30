@@ -41,6 +41,7 @@ export async function habitImportScenarios({browser,visit,verifyWrites,click,pan
   assert.match(await browser.evaluate(form+'.innerText'),/Sin operaciones nuevas/);
   assert.equal(await browser.evaluate('window.__writes.length'),1);
   await panel('movements');
+  await click('Seguimiento personal');
   await click('Podría haber evitado este gasto');
   await browser.waitFor('window.__book.revision===2');
   await render();

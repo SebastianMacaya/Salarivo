@@ -4,6 +4,7 @@ import test from "node:test";
 import { addMonths, buenosAiresDate, financeSummary, financialPeriod, type FinanceData } from "@salarivo/finance";
 import type { LightMyRequestResponse } from "fastify";
 import { Pool } from "pg";
+import { parseReceiptTotal } from "../../src/telegram-receipt.ts";
 
 const origin = "https://finanzas.example.test";
 const bookUrl = "/api/v1/finance";
@@ -29,12 +30,13 @@ function fakeTelegram() {
   const calls: string[] = [];
   const sent: Outgoing[] = [];
   const edits: (Outgoing & { message_id: number })[] = [];
-  const reader = { reads: 0, gate: Promise.resolve(), fail: false, amount: "23.48", altered: false, conversions: 0, proofGate: Promise.resolve() };
-  async function telegramReceipt(bytes: Buffer) {
+  const reader = { reads: 0, gate: Promise.resolve(), fail: false, amount: "23.48", ocr: "", altered: false, conversions: 0, proofGate: Promise.resolve() };
+  async function telegramReceipt(bytes: Buffer, _fallback?: unknown, identify = false) {
     assert.deepEqual(bytes, fixture);
     reader.reads++;
     await reader.gate;
     if (reader.fail) throw new Error("synthetic-ocr-error");
+    if (reader.ocr) return parseReceiptTotal(reader.ocr, identify);
     return { amount: reader.amount, currency: "ARS" as const };
   }
   async function telegramProofPdf(bytes: Buffer) {
@@ -219,8 +221,8 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
       } } });
     assert.equal(seed.statusCode, 200);
 
-    async function pairing(payload: object) {
-      const response = await owner.post(payload);
+    async function pairing(payload: object, post = owner.post) {
+      const response = await post(payload);
       assert.equal(response.statusCode, 200);
       const { data } = response.json();
       assert.equal(data.status, "pending");
@@ -703,6 +705,77 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
       assert.equal((await owner.book()).revision, revisionBeforeExpiry);
       assert.equal((await owner.post({ action: "disconnect" })).statusCode, 200);
       assert.equal(await credential(), undefined);
+
+      await t.test("a bare photo proposes only the owner's matched payment, even without a default account", async () => {
+        // Independent setup with its own client quota. Keep both rate limits enabled.
+        const setup = (payload: object) => server.inject({ method: "POST", url: connectionUrl, payload,
+          headers: owner.headers, remoteAddress: "192.0.2.3" });
+        const code = await pairing(connect, setup);
+        await webhook(message(update++, code));
+        assert.equal((await setup({ action: "photos", token: telegram.token })).statusCode, 200);
+        await webhook(message(update++, "/verificar"));
+        await webhook(contact(update++, chatId));
+        const day = 86_400_000;
+        const at = new Date(Date.now() - 44 * day).toISOString();
+        const date = buenosAiresDate(at).split("-").reverse().join("/");
+        const period = addMonths(financialPeriod(buenosAiresDate(at)), -1);
+        async function addPaid(user: typeof owner, source: string) {
+          const { revision, accounts } = await user.book();
+          const movement = { id: randomUUID(), label: "Detalle privado", merchant: "Eléctrica Austral",
+            amount: "255", period, kind: "expense", currency: "ARS", certainty: "confirmed" };
+          const payment = { id: randomUUID(), amount: "255.0", at, accountId: source, movementId: movement.id };
+          const created = await server.inject({ method: "POST", url: bookUrl, headers: user.headers, payload: {
+            requestId: randomUUID(), revision, changes: { movements: [movement], payments: [payment],
+              ...(!accounts.length && { accounts: [{ id: source, label: "Cuenta privada", currency: "ARS" }] }) },
+          } });
+          assert.equal(created.statusCode, 200);
+          return payment;
+        }
+        const target = await addPaid(owner, accountId);
+        await addPaid(other, randomUUID());
+        const before = await owner.book(), otherBefore = await other.book();
+        assert.ok(!before.settings[0]?.expenseAccountId);
+        const count = await proofCount();
+        const document = "Comprobante de pago\n" + date + "\n$ 255\nPara: Eléctrica Austral\nCliente privado";
+        async function bare(ocr: string) {
+          telegram.reader.ocr = ocr;
+          const event = photo(update++);
+          const index = telegram.sent.length;
+          const response = await webhook({ ...event, message: { ...event.message, caption: undefined } });
+          assert.match(response.json().text, /leyendo/);
+          const result = await outgoing(index);
+          assert.doesNotMatch(JSON.stringify(result), /(?:Detalle|Cliente|Cuenta) privad|Austral|Billetera QA|Casa QA|synthetic_photo|documents\//i);
+          return result;
+        }
+        const suggestion = await bare(document);
+        assert.match(suggestion.text, /Pago sugerido · Luz/);
+        assert.match(suggestion.text, /ARS 255,00/);
+        assert.ok(suggestion.text.includes(date) && suggestion.text.includes(period.split("-").reverse().join("/")));
+        const cancelled = confirmation(suggestion, /adjuntar comprobante/i);
+        await webhook(callback(update++, cancelled.cancel));
+        await webhook(callback(update++, cancelled.save));
+        assert.equal(await proofCount(), count);
+        const confirmed = confirmation(await bare(document), /adjuntar comprobante/i);
+        await ignored(callback(update++, confirmed.save, stranger));
+        assert.equal(await proofCount(), count);
+        await confirmPhoto(confirmed.save);
+        await checkProof(target.movementId, target.id);
+        const duplicate = await bare(document);
+        assert.match(duplicate.text, /ya tiene un comprobante/);
+        assert.equal(duplicate.reply_markup, undefined);
+        for (const unclear of [document.replace("Eléctrica Austral", "Otro destino"), document.split("Para:")[0]!]) {
+          const result = await bare(unclear);
+          assert.match(result.text, /No pude identificar un único pago/);
+          assert.equal(result.reply_markup, undefined);
+        }
+        const joint = await bare("TOTAL $ 240,00\nConcepto: alquiler");
+        assert.match(joint.text, /Alquiler conjunto/);
+        await webhook(callback(update++, confirmation(joint, /adjuntar comprobante/i).cancel));
+        assert.equal(await proofCount(), count! + 1);
+        assert.deepEqual(await owner.book(), before);
+        assert.deepEqual(await other.book(), otherBefore);
+        assert.equal((await setup({ action: "disconnect" })).statusCode, 200);
+      });
     });
   } finally {
     try {

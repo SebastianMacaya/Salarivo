@@ -131,8 +131,11 @@ export function FinanceTelegram({ api }: Props) {
         </div>
         <div className={styles.block}>
           <h3>Fotos de tickets y comprobantes</h3>
-          {state.photos && state.phone !== 'required' && <p role="status">Fotos activadas. En el pie de foto escribí <strong>merienda MP</strong> para un gasto nuevo o <strong>pagué luz MP</strong> para un pendiente. Si omitís la cuenta, se usa la predeterminada cuando existe.</p>}
-          {state.photos && <p>Si ya registraste el pago, escribí <strong>Comprobante de luz</strong> en la foto. Se busca un único pago por ese importe en el período. Adjuntarlo no vuelve a descontar dinero.</p>}
+          {state.photos && state.phone !== 'required' && <p role="status">Fotos activadas. Si ya registraste el pago, enviá la <strong>foto sin texto</strong>. El bot busca una coincidencia por destinatario, importe, moneda y fecha si se lee. Revisá la sugerencia y tocá <strong>Adjuntar comprobante</strong>. Tu saldo queda igual.</p>}
+          {state.photos && <>
+            <p>Sin fecha legible, el bot busca en los últimos 31 días. Para precisar el pago, escribí <strong>Comprobante de luz</strong> en la foto y agregá el período si hace falta.</p>
+            <p>Para un gasto nuevo, escribí <strong>merienda MP</strong>. Para un pendiente, <strong>pagué luz MP</strong>. Si omitís la cuenta, se usa la predeterminada cuando existe.</p>
+          </>}
           {!state.photos && !state.activationPending && !configure && <p>Cargá el importe desde una foto. Para activar esta opción vas a confirmar tu número en el chat.</p>}
           {(configure || state.photos) && <>
             <p>Telegram recibe la foto. Salarivo intenta leer el total con reconocimiento de texto (OCR). Revisá el importe antes de confirmar.</p>

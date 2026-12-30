@@ -1,3 +1,4 @@
+import { MoneyRoute } from './finance-route';
 import { SourcePicker } from './finance-source-picker';
 import { FinanceAttachments } from './finance-attachments';
 import { paymentRows } from './finance-rent';
@@ -93,6 +94,7 @@ function Commitment({ workspace: { data, open, navigate }, item: m, grouped }: {
   const edit = () => open({ type: 'entry', item: original, kind: m.kind });
   return <article className={ui.commitment}>
     <div>
+      <MoneyRoute data={data} record={m}/>
       <div className={styles.line}>
         <strong><SensitiveValue value={m.label} />{m.installment && ' · ' + m.installment + '/' + m.total}</strong>
         <strong>{m.amount === null ? m.currency + ' · A confirmar' : amount(m.status==='paid' ? m.amount : m.remaining)}</strong>

@@ -173,7 +173,7 @@ export function EntryForm({ editor, workspace, form }: { editor: Entry; workspac
     changes.movements = !item && kind === 'installment' ? installmentPlan(result, id) : [result];
     if (effective && result.amount) {
       changes.payments = [{ id: id(), movementId: result.id, accountId: field(fields, 'account'), at: effective,
-        amount: result.amount, method: result.method, reflected: fields.has('reflected') }];
+        amount: result.amount, method: result.method, instrumentId: written(fields,'instrumentId'), reflected: fields.has('reflected') }];
     }
     return changes;
   }
@@ -227,7 +227,7 @@ export function EntryForm({ editor, workspace, form }: { editor: Entry; workspac
         name="account" required={immediate} value={accountId} onChange={setAccount} empty={immediate ? 'Elegí una cuenta' : 'Sin elegir'}
         otherCurrency={item || loan ? [] : data.accounts.filter(a=>!a.archived && a.currency!==currency)}
         onSwitch={a=>{chooseCurrency(a.currency);setAccount(a.id);setAmount('');}}
-        spending={!incoming} onCredit={!item && !incoming ? id=>{setCardId(id);setKind('purchase');} : undefined}/>}
+        spending={immediate && !incoming} onCredit={!item && !incoming ? id=>{setCardId(id);setKind('purchase');} : undefined}/>}
       {!item && <div className={ui.status} role="group" aria-label={incoming ? 'Estado del ingreso' : 'Estado del gasto'}>
         <button type="button" disabled={!accounts.length} aria-pressed={immediate}
           onClick={() => { setPaid(true); setCertainty('confirmed'); updatePeriod(at.slice(0,10)); }}>{incoming ? 'Ya lo cobré' : 'Ya lo pagué'}</button>

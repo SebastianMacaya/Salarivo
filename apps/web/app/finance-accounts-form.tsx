@@ -23,7 +23,7 @@ export function AssetForm({ editor, workspace, form }: { editor: AssetEditor; wo
   switch (editor.type) {
     case 'account': return <AccountForm workspace={workspace} editor={editor} form={form} />;
     case 'balance': return <BalanceForm workspace={workspace} editor={editor} form={form} />;
-    case 'transfer': return <TransferForm workspace={workspace} account={editor.account} form={form} />;
+    case 'transfer': return <TransferForm workspace={workspace} account={editor.account} transfer={editor.transfer} form={form} />;
     case 'card': return <CardForm workspace={workspace} editor={editor} form={form} />;
     case 'loan': return <LoanForm workspace={workspace} editor={editor} form={form} />;
   }

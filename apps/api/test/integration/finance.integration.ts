@@ -34,6 +34,7 @@ test("personal finances are private, versioned, transactional and scoped to the 
     db = pool;
     await migrate();
     await migrate();
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM schema_migrations WHERE name='finance_relations'")).rows[0].n, 1);
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM schema_migrations WHERE name='personal_finance'")).rows[0].n, 1);
     const [{ buildApp }, { loadConfig }, security] = await Promise.all([
       import("../../src/app.ts"), import("../../src/config.ts"), import("../../src/security.ts"),
@@ -405,6 +406,37 @@ test("personal finances are private, versioned, transactional and scoped to the 
       assert.equal(current.settings[0]?.accountView, "compact");
       assert.equal(summary(current).assets, summary(before).assets);
     });
+    await t.test("journey decisions and payment instruments share the book's isolation and revision lock", async () => {
+      const before = read(await owner.get());
+      const instrumentId = before.cards.find(c => c.kind === "debit" && c.accountId === accountId)!.id;
+      const movement = row({ amount: "2.49" });
+      const part = { id: randomUUID(), movementId: movement.id, accountId, instrumentId, amount: movement.amount, at };
+      const relation = { id: randomUUID(), recordId: movement.id, relatedId: deposit.id, kind: "route", status: "confirmed" };
+      const saved = await save({ movements: [movement], payments: [part], relations: [relation] });
+      assert.equal(saved.relations[0]?.relatedId, deposit.id);
+      assert.equal(saved.payments.find(p => p.id === part.id)?.instrumentId, instrumentId);
+      await reject({ relations: [{ ...relation, relatedId: expense.id }] });
+      const second = read(await other.get());
+      read(await other.post(second.revision, { movements: [movement], relations: [relation] }), 400);
+      read(await other.post(second.revision, { relations: [{ ...relation, relatedId: movement.id, recordId: deposit.id }] }), 400);
+      const isolated = await createAccount();
+      read(await isolated.post(0, { accounts: first.accounts, movements: [movement], payments: [part] }), 400);
+      assert.equal(read(await isolated.get()).revision, 0);
+      assert.deepEqual(read(await other.get(url + "/history/" + relation.id)), []);
+      const removed = { ...relation, status: "removed" };
+      const requestId = randomUUID();
+      const previousRevision = revision;
+      for (const result of await Promise.all([owner.post(revision, { relations: [removed] }, requestId),
+        owner.post(revision, { relations: [removed] }, requestId)])) {
+        const data = read(result);
+        assert.equal(data.revision, previousRevision + 1);
+        assert.equal(data.relations[0]?.status, "removed");
+        assert.deepEqual(summary(data), summary(saved));
+      }
+      revision++;
+      read(await owner.post(previousRevision, { relations: [relation] }), 409);
+      assert.equal((await owner.get(url + "/history/" + relation.id)).json().data.length, 2);
+    });
     await t.test("privacy export excludes identifiers, source fingerprints and the other owner's data", async () => {
       const exportStart = await server.inject({ method: "POST", url: "/api/v1/privacy/exports", headers: owner.headers, payload: {} });
       assert.equal(exportStart.statusCode, 201, exportStart.body);
@@ -416,6 +448,7 @@ test("personal finances are private, versioned, transactional and scoped to the 
       const response = await owner.get(path);
       assert.equal(response.statusCode, 200);
       const contents = JSON.stringify(response.json().finances);
+      assert.ok(contents.includes("relations") && contents.includes("removed"));
       assert.ok(contents.includes("Jardín") && contents.includes("123.45"));
       assert.ok(contents.includes("bank-test") && contents.includes("#aabbcc") && contents.includes("compact"));
       assert.doesNotMatch(contents, /"(?:id|\w+Id|\w+_id)"\s*:/);

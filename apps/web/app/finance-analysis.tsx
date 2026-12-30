@@ -1,3 +1,4 @@
+import { FlowAnalysis } from './finance-flow';
 import { BrandMark } from './finance-identity';
 import { useMemo, useState } from 'react';
 import {
@@ -11,7 +12,8 @@ import styles from './finance.module.css';
 
 const magnitude = (v: string) => v.replace(/^-/, '');
 
-export function Analysis({data, summary, period, navigate, filters}:Workspace & {filters:Filters}) {
+export function Analysis(workspace:Workspace & {filters:Filters}) {
+  const {data,summary,period,navigate,filters}=workspace;
   const [currency,setCurrency] = useState<Currency>(filters.currency ?? 'ARS');
   const {enabled:hidden} = usePrivacyMode();
   const totals = summary[currency];
@@ -73,6 +75,7 @@ export function Analysis({data, summary, period, navigate, filters}:Workspace & 
       <CurrencyChoice value={currency} change={setCurrency} />
       <button className="text-button" onClick={() => navigate('plan',{currency})}>Ver compromisos futuros →</button>
     </div>
+    <FlowAnalysis workspace={workspace} currency={currency} key={currency}/>
     <div className={styles.grid}>
       {groups()}
       <section className="panel">

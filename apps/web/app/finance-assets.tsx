@@ -1,3 +1,4 @@
+import { MoneyRoute } from './finance-route';
 import { useState } from 'react';
 import {
   addMonths, amountOf, cardStatistics, isCardLine, isCreditCard, loanStatus, ratio, type Card, type Currency, type Movement,
@@ -259,6 +260,7 @@ export function Cards(workspace: Workspace) {
         <CreditLimit card={card} confirmed={currency === card.limitCurrency ? stats.total : secondary.total} />
         {!!stats.items.length && <details className={styles.extra}>
           <summary>Detalle de {periodLabel(period)}{stats.partial && ' · Para revisar'}</summary>
+          {bill && <MoneyRoute data={data} record={bill} variant="inline"/>}
           {bill && <small>{bill.reconciled ? 'Revisado con el resumen' : 'Falta revisar el resumen'}</small>}
           {bill?.billed && <div className={styles.line}>Total liquidado{money(bill.billed)}</div>}
           {stats.observed && <div className={styles.line}>Consumos según el resumen{money(stats.observed)}</div>}
@@ -372,7 +374,7 @@ export function Loans(workspace: Workspace) {
         </details>
         {!!installments.length && <details className={styles.extra}><summary>Cronograma · {installments.length} {installments.length === 1 ? 'cuota registrada' : 'cuotas registradas'}</summary>
           {installments.map(m => <button className={styles.listButton} key={m.id} onClick={() => detail(m)}>
-            <span>Cuota {m.installment} · {periodLabel(m.period)}
+            <span><MoneyRoute data={data} record={m}/>Cuota {m.installment} · {periodLabel(m.period)}
               <small>{m.status === 'paid' ? 'Pagada' : (m.reason ?? statusLabels[m.status]) + ' · ' + dueLabel(m)}
                 {m.certainty === 'estimated' && ' · Estimada'}</small></span>
             {m.amount === null ? 'Por confirmar' : money(m.amount)}</button>)}

@@ -1,3 +1,4 @@
+import { Recent } from './finance-flow';
 import { WalletOverview } from './finance-wallet';
 import { useState } from 'react';
 import { buenosAiresDate, cents, decimal, nextPayday, type Currency } from '@salarivo/finance';
@@ -204,6 +205,7 @@ export function Home(workspace: Workspace) {
       {!hidden && <QuickActions {...workspace} />}
       {!hidden && !data.accounts.some(a => !a.archived && a.currency === currency) && <button className="button primary" onClick={() => open({type:'account'})}>Agregar cuenta</button>}
       <WalletOverview workspace={workspace} home/>
+      <Recent workspace={workspace} currency={currency}/>
     </div>
     <div className={ui.side}><HousingHighlight workspace={workspace} currency={currency}/><Upcoming {...workspace} currency={currency}/><Attention {...workspace} /></div>
     <div className={ui.secondary}>

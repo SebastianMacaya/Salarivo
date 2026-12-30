@@ -1,3 +1,5 @@
+import { MoneyRoute } from './finance-route';
+import { Journey } from './finance-journey';
 import { useMemo, useRef, useState } from 'react';
 import {
   avoidableReport, cents, decimal, equivalences, habitLimits, habitRange, habitReport, habitValue, ratio, settlementResult,
@@ -365,7 +367,9 @@ function Entries(context: Report) {
             checked={selected.includes(e.id)} disabled={chosen.length >= 300 && !selected.includes(e.id)}
             onChange={ev => select(ev.target.checked ? [...selected, e.id] : selected.filter(id => id !== e.id))} />}
           <div className={styles.flex}>
+            <MoneyRoute data={data} record={e}/>
             <Operation {...context} event={e} />
+            <Journey workspace={context.workspace} record={e}/>
             {movement && original(movement)}
           </div>
         </article>;
@@ -377,6 +381,7 @@ function Entries(context: Report) {
           <div className={styles.line}><strong>{m.label}</strong><MoneyValue currency={m.currency} value={m.amount} /></div>
           <div className={styles.line}>{m.personalUse ? personalUses[m.personalUse] : m.avoidable ? 'Gasto evitable' : 'Por categoría'}
             {unresolved.has(m.id) && <span className={styles.amber}>Por confirmar</span>}</div>
+          <MoneyRoute data={data} record={m}/>
           {original(m)}
         </div>
       </article>;

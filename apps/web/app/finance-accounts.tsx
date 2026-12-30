@@ -1,8 +1,10 @@
+import { MoneyRoute } from './finance-route';
+import { FlowAnalysis } from './finance-flow';
 import { useEffect, useRef, useState } from 'react';
 import { cashStatistics, cents, decimal, type Account, type Balance } from '@salarivo/finance';
 import { dateLabel, periodLabel, timestampLabel } from './format';
 import { MoneyValue, SensitiveValue, usePrivacyMode } from './privacy-mode';
-import { orderedProducts } from './finance-identity';
+import { BrandMark, orderedProducts } from './finance-identity';
 import { AccountFace, BankGroups, WalletOverview, preference } from './finance-wallet';
 import wallet from './finance-wallet.module.css';
 import { currencies, type Workspace } from './finance-controls';
@@ -98,10 +100,11 @@ export function Accounts(workspace: Workspace & { focusId?:string }) {
   </>;
 }
 
-function AccountRow({ workspace: { open, summary, navigate, data }, account, cuts, current, canTransfer, focused }: {
+function AccountRow({ workspace, account, cuts, current, canTransfer, focused }: {
   workspace: Workspace; account: Account; focused:boolean; cuts: Balance[]; current: Workspace['summary']['accounts'][number]; canTransfer: boolean;
 }) {
   const { enabled: hidden } = usePrivacyMode();
+  const { open,summary,navigate,data }=workspace;
   const row = useRef<HTMLElement>(null);
   useEffect(() => { if (focused) row.current?.scrollIntoView({block: 'center'}); }, [focused]);
   const [expanded, setExpanded] = useState(focused);
@@ -162,12 +165,14 @@ function AccountRow({ workspace: { open, summary, navigate, data }, account, cut
           </button>)}
         <button className="text-button" onClick={() => navigate('commitments', { accountId: account.id })}>Compromisos de la cuenta</button>
       </>}
+      {!hidden && <FlowAnalysis workspace={{...workspace,period:summary.livePeriod}} accountId={account.id} currency={currency}/>}
       {current.delta !== '0.00' && <div className={styles.line}>Movimientos posteriores al saldo{amount(current.delta)}</div>}
       {!!cuts.length && <details className={styles.extra}>
-        <summary>Historial de saldos ({cuts.length})</summary>
+        <summary>{investment ? 'Historial de valuaciones' : 'Historial de saldos'} ({cuts.length})</summary>
+        {investment && <small>Actualizar el valor informado modifica el capital conocido. Una valuación por sí sola no acredita un rendimiento en otra cuenta.</small>}
         <small>El último saldo y los movimientos posteriores determinan el valor actual. Para corregirlo, registrá un nuevo saldo.</small>
         {cuts.slice().sort((a,b) => b.at.localeCompare(a.at)).slice(0, limit).map(b => <div className={styles.row} key={b.id}>
-          <span><small>{timestampLabel(b.at)}</small>{amount(b.amount)}
+          <span>{investment && <span className={styles.actions}><BrandMark entity={account} size={26}/>Valuación · <SensitiveValue value={account.label}/></span>}<small>{timestampLabel(b.at)}</small>{amount(b.amount)}
             {b.difference && <small>Diferencia {amount(b.difference)}{b.treatment && ' · ' + treatmentLabels[b.treatment]}</small>}
           </span>
           {b.movementId ? <button className="text-button" onClick={() => go(b.movementId!)}>Ver movimiento</button>
@@ -195,7 +200,7 @@ function CashHistory({ data, summary, open, navigate, rentals }: Workspace) {
         const batch = p.rent && p.groupId ? rentals.byPayment.get(p.groupId) : undefined;
         const a = account(p.accountId)!;
         return <button key={p.id} type="button" className={styles.listButton} onClick={() => navigate('movements', { ids: batch?.map(x=>x.movementId) ?? [movement.id] }, movement.period)}>
-          <span><SensitiveValue value={batch ? "Alquiler" : movement.label} /><small><SensitiveValue value={a.label} /> · {timestampLabel(p.at)}{p.reflected && ' · Ya incluido en saldo'}</small></span>
+          <span><MoneyRoute data={data} record={movement} payment={p}/><SensitiveValue value={batch ? "Alquiler" : movement.label} /><small><SensitiveValue value={a.label} /> · {timestampLabel(p.at)}{p.reflected && ' · Ya incluido en saldo'}</small></span>
           <span>{movement.kind === 'income' ? 'Cobro' : movement.kind === 'refund' ? 'Reintegro' : 'Pago'} · <MoneyValue value={batch ? decimal(batch.reduce((sum,x)=>sum+cents(x.amount),0n)) : p.debit ?? p.amount} currency={a.currency} /></span>
         </button>;
       })}
@@ -205,12 +210,13 @@ function CashHistory({ data, summary, open, navigate, rentals }: Workspace) {
       {data.transfers.slice().sort((a,b) => b.at.localeCompare(a.at)).slice(0, limit).map(t => {
         const from = account(t.fromId)!, to = account(t.toId)!;
         return <div className={styles.row} key={t.id}>
-          <span><SensitiveValue value={from.label} /> · <MoneyValue value={t.amount} currency={from.currency} /> → <SensitiveValue value={to.label} /> · <MoneyValue value={t.received} currency={to.currency} />
+          <span><MoneyRoute data={data} record={t} variant="inline"/><MoneyValue value={t.amount} currency={from.currency} /> → <MoneyValue value={t.received} currency={to.currency} />
             <small>{timestampLabel(t.at)}{t.reversed && ' · Revertida'}</small>
             {t.rate && <small>Pesos por dólar · <SensitiveValue value={t.rate.replace('.', ',')} /></small>}
             {t.fee && <small>Comisión · <MoneyValue value={t.fee} currency={from.currency} /></small>}
             {t.capital && <small>Capital retirado · <MoneyValue value={t.capital} currency={from.currency} /> · Resultado antes de comisión <MoneyValue value={decimal(cents(t.amount) - cents(t.capital))} currency={from.currency} /></small>}
           </span>
+          <button className="text-button" onClick={()=>navigate('movements',{ids:[t.id],allPeriods:true})}>Ver transferencia</button>
           {!t.reversed && !hidden && <button className="text-button" onClick={() => open({ type: 'reverse', transfer: t })}>Revertir</button>}
         </div>;
       })}

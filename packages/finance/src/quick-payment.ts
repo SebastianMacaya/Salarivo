@@ -1,4 +1,4 @@
-import { cents, decimal, financeSummary, type MovementView } from "./engine.ts";
+import { buenosAiresDate, cents, decimal, financeSummary, type MovementView } from "./engine.ts";
 import { rentChanges, rentDistribution, rentIndex, rentPlan, type Rental } from "./rent-payment.ts";
 import type { Currency, FinanceChanges, FinanceData, Payment } from "./model.ts";
 
@@ -39,7 +39,7 @@ function obligations(data: FinanceData, request: Omit<Request, "accountId">) {
       continue;
     }
     const card = item.kind === "statement" && item.cardId ? cards.get(item.cardId) : undefined;
-    const names = [item.label, item.housing?.provider];
+    const names = [item.label, item.merchant, item.housing?.provider];
     if (card) {
       names.push("tarjeta", "resumen", card.label, card.network);
       if (card.network) names.push("tarjeta " + card.network, "resumen " + card.network);
@@ -50,23 +50,56 @@ function obligations(data: FinanceData, request: Omit<Request, "accountId">) {
   return { component, matches };
 }
 
-// A photo captioned "comprobante" can only point to an existing payment.
-// A joint rent payment is one candidate even when it spans several lines.
-export function receiptPayments(data: FinanceData, request: Omit<Request, "accountId"> & { accountId?: string }) {
-  if (!words(request.label) || !request.amount) return;
-  const { component, matches } = obligations(data, request);
-  if (component) return;
-  const candidates = new Set(matches.flatMap(m => (m.rent?.items ?? m.rows).map(r => r.id)));
+// Never match a single line of a joint rent payment or add separate installments.
+function receiptGroups(payments: Payment[], request: Pick<Request, "amount" | "at"> & { accountId?: string }) {
   const groups = new Map<string, Payment[]>();
-  for (const p of data.payments) {
+  for (const p of payments) {
     if (p.reversed || p.debit || p.at > request.at || (request.accountId && p.accountId !== request.accountId)) continue;
     const key = p.rent && p.groupId ? "rent:" + p.groupId : p.id;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(p);
   }
-  const result = [...groups.values()].filter(group => group.every(p => candidates.has(p.movementId))
-    && group.reduce((sum, p) => sum + cents(p.amount), 0n) === cents(request.amount));
+  return [...groups.values()].filter(group => group.reduce((sum, p) => sum + cents(p.amount), 0n) === cents(request.amount));
+}
+
+// A photo captioned "comprobante" can only point to an existing payment.
+export function receiptPayments(data: FinanceData, request: Omit<Request, "accountId"> & { accountId?: string }) {
+  if (!words(request.label) || !request.amount) return;
+  const { component, matches } = obligations(data, request);
+  if (component) return;
+  const candidates = new Set(matches.flatMap(m => (m.rent?.items ?? m.rows).map(r => r.id)));
+  const result = receiptGroups(data.payments, request).filter(group => group.every(p => candidates.has(p.movementId)));
   return result.length === 1 ? result[0] : undefined;
+}
+
+// A bare photo needs independent recipient evidence, even for a unique total.
+// The payment day can differ from the obligation's billing period.
+export function suggestReceiptPayment(data: Pick<FinanceData, "movements" | "payments">,
+  request: Pick<Request, "currency" | "amount" | "at"> & { date?: string },
+  match: (name: string) => string | undefined) {
+  const movements = new Map(data.movements.map(m => [m.id, m]));
+  const groups = receiptGroups(data.payments, request).filter(group => group.every(p => {
+    const m = movements.get(p.movementId);
+    return m && m.currency === request.currency && ["expense", "statement", "loan"].includes(m.kind)
+      && !m.cancelled && !m.excluded && !m.housing?.settledExternally && !(m.released && m.reservationOnly);
+  }));
+  if (!groups.length) return;
+  const found = groups.flatMap(payments => {
+    const first = payments[0]!;
+    if (request.date && buenosAiresDate(first.at) !== request.date) return [];
+    const items = payments.map(p => movements.get(p.movementId)!);
+    const period = items[0]!.period;
+    if (items.some(m => m.period !== period)) return [];
+    const names = items.filter(m => !first.rent || m.housing?.part === "rent")
+      .flatMap(m => [m.housing?.provider, m.merchant, m.label]);
+    if (first.rent) names.push("Alquiler");
+    for (const name of names) {
+      const hint = name && match(name);
+      if (hint) return [{ payments, period, hint: first.rent ? "Alquiler conjunto" : hint }];
+    }
+    return [];
+  });
+  return found.length === 1 ? found[0]! : "review";
 }
 
 export function quickPayment(data: FinanceData, request: Request, id: () => string): Preview {

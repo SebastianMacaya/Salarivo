@@ -112,6 +112,10 @@ const housing = optional(fields({
   unit:detail,fixed:optional(money),variable:optional(money),taxes:optional(money),adjustment:detail,referencePeriod:optional(period),
 }));
 const schemas: Record<Collection, Validator> = {
+  relations: fields({
+    ...meta, recordId: uuid, relatedId: ref, kind: oneOf("route", "refund", "duplicate", "correction", "review"),
+    status: oneOf("confirmed", "deferred", "rejected", "removed"),
+  }),
   leases: leaseSchema,
   habits: fields({
     ...meta, label, kind: oneOf("general", "gaming"), currency, categoryIds: optional(list(uuid, 100)),
@@ -164,11 +168,11 @@ const schemas: Record<Collection, Validator> = {
   }),
   payments: fields({
     ...meta, movementId: uuid, accountId: uuid, amount: positive, at, reflected: flag, reversed: flag,
-    groupId: ref, rent: flag, debit: optional(positive), method: detail,
+    groupId: ref, rent: flag, debit: optional(positive), method: detail, instrumentId: ref,
   }),
   transfers: fields({
     ...meta, fromId: uuid, toId: uuid, amount: positive, received: positive, at, reversed: flag,
-    fee: optional(money), rate: optional(rate), capital: optional(money),
+    fee: optional(money), rate: optional(rate), capital: optional(money), reference: optional(walletText(text(100))),
   }),
   rates: fields({ ...meta, label, buy: rate, sell: rate, at, source: label }),
   settings: fields({
@@ -332,6 +336,21 @@ function validateGraph(data: FinanceData, priorMovements: Map<string, Movement>,
   const payoffs = new Map<string, Movement>();
   const invalid = "El registro asociado no está disponible en tus finanzas.";
   check(data.settings.length <= 1);
+  // UUIDs are unique across collections within this book. Never resolve an
+  // endpoint against another tenant, a payment, or a relation itself.
+  if (data.relations.length) {
+    const operations = new Set([...movements.keys(), ...data.transfers.map(t => t.id), ...data.habitEvents.map(e => e.id)]);
+    for (const r of data.relations) {
+      check(operations.has(r.recordId), invalid);
+      if (r.kind === "review") {
+        check(!r.relatedId && (r.status === "deferred" || r.status === "removed"), invalid);
+        unique(keys, "review:" + r.recordId, "La operación ya tiene una marca de revisión.");
+      } else {
+        check(r.relatedId && r.recordId !== r.relatedId && operations.has(r.relatedId), invalid);
+        unique(keys, "relation:" + [r.recordId, r.relatedId].sort().join(":"), "Ya existe una decisión sobre este vínculo.");
+      }
+    }
+  }
   const leases = index(data.leases);
   check(data.leases.filter(l=>l.primary).length<=1, "Elegí una sola vivienda principal.");
   for (const l of data.leases) {
@@ -507,16 +526,28 @@ function validateGraph(data: FinanceData, priorMovements: Map<string, Movement>,
   const settlementDates = new Map<string, string>();
   // A joint rent payment has one source and one lifecycle, even after a label changes.
   const groupedPayments = new Map<string, FinanceData["payments"][number]>();
+  const instruments = index(data.cards);
   for (const p of data.payments) {
     const m = movements.get(p.movementId), a = accounts.get(p.accountId);
     check(m && a, invalid);
+    if (p.instrumentId) {
+      const card = instruments.get(p.instrumentId);
+      check(card, invalid);
+      if (!p.reversed || newPayments.has(p.id)) {
+        check((card.kind === "debit" || card.kind === "prepaid") && card.accountId === p.accountId,
+          "La tarjeta de débito o prepaga debe corresponder a la cuenta del pago.");
+        if (newPayments.has(p.id) && !p.reversed) check(!card.archived && (!card.status || card.status === "active"),
+          "Elegí una tarjeta activa para el pago.");
+      }
+    }
     if (p.rent) check(p.groupId && m.kind === "expense" && !m.cardId && !p.debit, invalid);
     if (p.groupId) {
       const first = groupedPayments.get(p.groupId);
       if (!first) groupedPayments.set(p.groupId, p);
       else if (p.rent || first.rent) {
         check(p.rent && first.rent && first.accountId === p.accountId && first.at === p.at &&
-          !!first.reflected === !!p.reflected && first.method === p.method && !!first.reversed === !!p.reversed,
+          !!first.reflected === !!p.reflected && first.method === p.method && first.instrumentId === p.instrumentId &&
+          !!first.reversed === !!p.reversed,
           "El pago del alquiler debe corregirse o revertirse completo.");
       }
     }
@@ -579,6 +610,10 @@ export function applyChanges(data: FinanceData, changes: FinanceChanges, now: st
       const old = entry && list[entry.pos];
       const row = { ...input, createdAt: old?.createdAt ?? now, updatedAt: now };
       if (collection === "payments" && !old) newPayments.add(row.id);
+      if (old && collection === "relations") {
+        check("recordId" in row && "recordId" in old && old.recordId === row.recordId && old.relatedId === row.relatedId,
+          "Quitá la relación anterior antes de vincular otra operación.");
+      }
       if ("at" in row) check(row.at <= now, "La operación efectiva no puede tener una fecha futura.");
       if (old && collection === "balances") {
         const before = old as FinanceData["balances"][number], after = row as typeof before;

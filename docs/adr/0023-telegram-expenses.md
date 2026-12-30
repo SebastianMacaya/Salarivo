@@ -32,6 +32,10 @@ El endpoint acepta referencias de fotos de Telegram. La descarga, validación y 
 
 ## Comprobante al confirmar una foto
 
+Sin pie de foto, el lector local compara palabras del destinatario o encabezado con los comercios, proveedores y conceptos de pagos vigentes del titular. Las pistas y la fecha se procesan en memoria solo para esta búsqueda. La respuesta puede mostrar una pista genérica de una lista acotada, importe, moneda, fecha de pago y período. Nunca incluye el nombre privado del libro ni texto libre del OCR.
+
+Se exige una coincidencia única de destinatario, importe exacto y moneda. Si se reconoce una fecha debe coincidir con el día del pago en Buenos Aires. Sin fecha se consultan los últimos 31 días. Las fechas contradictorias, las coincidencias ambiguas o solo por importe y los resultados truncados requieren revisión. Un ticket reconocible de compra sin pago coincidente puede conservar el borrador de gasto nuevo. Para un comprobante de pago sin coincidencia el chat solicita un pie de foto. La sugerencia solo permite adjuntar o cancelar, sin crear un débito.
+
 El borrador muestra que la confirmación guarda una copia privada. Durante los diez minutos del borrador solo se retienen en memoria la referencia de Telegram y una huella SHA-256 de la imagen junto con los datos de la operación. **Cancelar** o dejarlo vencer evita la subida. La confirmación consume el botón una vez y agenda la descarga en una segunda cola con los mismos límites que la de lectura. Si la imagen cambió se descarta. El [conversor](../../apps/api/src/telegram-proof.ts) decodifica y vuelve a codificar los píxeles sin metadatos mediante procesos aislados. Genera el mismo formato PDF de una página que la web.
 
 Con «Comprobante de luz» el bot busca una única coincidencia vigente por descripción, período, moneda, importe y cuenta si fue indicada. Una selección ambigua, revertida o con comprobante vigente exige revisión en la web. El botón **Adjuntar comprobante** no crea otro pago ni modifica el saldo. Un alquiler conjunto conserva una única copia vinculada con todas las partes pagadas.

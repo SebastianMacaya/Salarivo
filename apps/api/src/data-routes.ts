@@ -366,7 +366,7 @@ const exportSections = [
   ["finances", `SELECT collection, revision, current_version AS "currentVersion",
       created_at AS "createdAt", updated_at AS "updatedAt",
       (payload - ARRAY['accountId','reserveAccountId','cardId','fromId','toId','loanId','movementId','groupId',
-        'expenseAccountId','incomeAccountId','additionalOf','institutionId',
+        'expenseAccountId','incomeAccountId','additionalOf','institutionId','recordId','relatedId','instrumentId',
         'planId','categoryId','budgetId','parentId','paymentId','sourceId','evidence','splits',
         'habitId','categoryIds','transferId','sourceKey','housing','updates','reserve','income','alternatives'])
         || CASE WHEN payload ? 'institutionId' THEN jsonb_build_object('institution', payload->'institutionId')

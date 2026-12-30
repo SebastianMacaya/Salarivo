@@ -1,3 +1,4 @@
+import { MoneyRoute } from './finance-route';
 import type { ReactNode } from 'react';
 import { cents, decimal, type Payment } from '@salarivo/finance';
 import { FinanceAttachments } from './finance-attachments';
@@ -16,6 +17,7 @@ export function RentalPayment({payments, workspace:{data,open,summary}}:{payment
   const account = data.accounts.find(a=>a.id===first.accountId);
   if (!account) return null;
   return <div className={styles.note}>
+    {items.length>0 && <MoneyRoute data={data} record={items[0]} payment={first} variant="inline"/>}
     <div className={styles.line}>
       <strong>{first.reversed ? 'Pago de alquiler revertido' : 'Pago de alquiler'}</strong>
       <MoneyValue currency={account.currency} value={decimal(payments.reduce((sum,p)=>sum+cents(p.amount),0n))} />
@@ -44,6 +46,7 @@ export function RentalRow({group,workspace,children,filtered}:{group:Rental;work
   const original = items.every(m=>m.originalAmount || m.amount) ? decimal(items.reduce((sum,m)=>sum+cents(m.originalAmount ?? m.amount!),0n)) : null;
   return <article className={ui.commitment}>
     <div>
+      <MoneyRoute data={data} record={first}/>
       <div className={styles.line}>
         <strong><SensitiveValue value={items.length===1 ? first.label : group.label}/></strong>
         <strong>{remaining===null ? first.currency+' · A confirmar' : amount(pending.length ? remaining : paid)}</strong>

@@ -23,7 +23,7 @@ export type Editor = HabitEditor
   | { type: 'category'; category?: Category }
   | { type: 'rule' }
   | { type: 'classify'; items: Movement[] }
-  | { type: 'transfer'; account?: Account }
+  | { type: 'transfer'; account?: Account; transfer?: Transfer }
   | { type: 'reverse'; payment?: Payment; rentPayments?: Payment[]; transfer?: Transfer }
   | { type: 'next' };
 export type Filters = {
@@ -35,6 +35,7 @@ export type Workspace = {
   period: string;
   summary: Summary;
   rentals: ReturnType<typeof import('./finance-rent').rentIndex>;
+  viewReceipt: (documentId: string) => void;
   busy: boolean;
   open: (editor: Editor) => void;
   save: (changes: FinanceChanges, message?: string) => Promise<boolean>;

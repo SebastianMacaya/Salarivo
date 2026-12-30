@@ -132,7 +132,7 @@ export function PaymentForm({ editor, workspace, form, initialAmount, initialAcc
   }
   function build(fields: FormData, makeId = id): FinanceChanges {
     const common = { accountId: field(fields, 'account'), at: readTime(fields, payment?.at),
-      method: written(fields, 'method'), reflected: fields.has('reflected') };
+      method: written(fields, 'method'), instrumentId: written(fields,'instrumentId'), reflected: fields.has('reflected') };
     if (rent) {
       if (!allocation) throw new Error(issue ?? 'Revisá el monto del alquiler.');
       return rentChanges(data, rent, allocation, common, makeId);
@@ -239,7 +239,7 @@ export function PaymentForm({ editor, workspace, form, initialAmount, initialAcc
       </div>;
     })}
     <SourcePicker workspace={workspace} accounts={accounts} name="account" label="Cuenta" required empty="Elegí una cuenta"
-      value={selected} onChange={id=>{setSelected(id);setReflected(false);setDebit('');}} spending={!income}/>
+      value={selected} instrumentId={payment?.instrumentId} onChange={id=>{setSelected(id);setReflected(false);setDebit('');}} spending={!income}/>
     {cross && <label>Débito real en ARS<input name="debit" inputMode="decimal" required maxLength={26} value={debit} onChange={e => setDebit(e.target.value)} /></label>}
     <details className={styles.extra}>
       <summary>{date === workspace.summary.today ? 'Hoy' : dateLabel(date)} · Cambiar fecha y medio de {income ? 'cobro' : 'pago'}</summary>

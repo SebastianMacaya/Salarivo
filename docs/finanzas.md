@@ -48,11 +48,14 @@ Enviá una foto clara por vez, como foto de Telegram, con el total visible. Revi
 
 | Qué querés hacer | Pie de foto | Confirmación |
 | --- | --- | --- |
+| Buscar un pago registrado y adjuntarle la foto | Dejalo vacío | **Adjuntar comprobante** |
 | Cargar un gasto nuevo con su ticket | `merienda MP` | **Guardar** |
 | Registrar un pago y adjuntar el comprobante | `Pagué luz MP` | **Registrar pago** |
 | Adjuntar a un pago ya registrado sin cambiar el saldo | `Comprobante de luz` | **Adjuntar comprobante** |
 
-Para un pago previo se busca una única coincidencia por nombre, moneda, importe y período del compromiso. Podés agregar la cuenta y el período, por ejemplo, `Comprobante de luz MP 11/2026`. Para un alquiler conjunto enviá la foto una sola vez. Si ya tiene un comprobante o hay varios pagos posibles, revisá el pago desde la web.
+Con la **foto sin texto**, el bot compara el destino, el importe y la moneda con pagos de tu libro. Si lee una fecha, busca ese día de pago, aunque corresponda a una factura de otro mes. Sin fecha busca en los últimos 31 días. Revisá el pago sugerido antes de adjuntar. Si hay dudas, reenviá la foto indicando el gasto. Un ticket de compra reconocido sin un pago coincidente puede ofrecer **Guardar** como gasto nuevo. Elegí **Cancelar** si ya lo registraste.
+
+Con `Comprobante de luz` el bot busca una única coincidencia por nombre, moneda, importe y período del compromiso. Podés agregar la cuenta y el período, por ejemplo, `Comprobante de luz MP 11/2026`. Para un alquiler conjunto enviá la foto una sola vez. Si ya tiene un comprobante o hay varios pagos posibles, revisá el pago desde la web.
 
 Al confirmar, la foto se guarda como un PDF privado en **Adjuntos** del pago. La descarga se habilita una vez que pasa la revisión de seguridad. Si lo rechazan, revisá el archivo en la web sin volver a cargar el pago. **Cancelar** descarta el borrador. La conversación se gestiona por separado en Telegram.
 
@@ -86,6 +89,8 @@ El último saldo de cada cuenta activa es el punto de partida. Se suman los cobr
 
 Con dos cuentas activas, elegí **Resumen → Más + → Transferir**, indicá origen, destino e importe y guardá. Para cambiar de moneda informá lo recibido o la cotización. Cada cuenta aplica su propio corte. Solo la comisión que declares cuenta como salida externa.
 
+Antes de confirmar, revisá los saldos de las cuentas y el cambio en el disponible cuando haya información suficiente. Podés guardar una referencia. Para corregir la operación abrí **Movimientos → Detalle de transferencia → Corregir transferencia**. La versión anterior queda revertida con un enlace a la nueva.
+
 ### Registrar inversiones
 
 En **Cuentas → Agregar inversión**, cargá el valor y, si lo conocés, el capital aportado. La inversión suma a los activos. Para usarla en el disponible confirmá la liquidez inmediata y elegí incluirla. Podés limitar el importe retirable. Si el dinero ya está en otra cuenta registrada, usá **Transferir** para moverlo. Evitá volver a ingresarlo como saldo inicial.
@@ -116,6 +121,20 @@ En **Movimientos**, buscá por comercio o importe. Abrí **Filtros** para acotar
 - Para repartir un gasto, elegí **Editar → Dividir por categorías**. Usá categorías distintas y verificá que las partes sumen el total.
 - Para cambiar varios movimientos, marcalos y tocá **Clasificar selección**. Esto reemplaza también las divisiones previas.
 - Para quitar un registro equivocado, elegí **Editar → Anular este movimiento y conservar su historial**. Si tiene pagos, revertilos primero. En **Ajustes → Historial de cambios** podés consultar versiones anteriores del movimiento.
+
+### Ver el recorrido del dinero
+
+En **Movimientos → Filtros** combiná origen, destino, entidad, comercio, rango de importes, días y seguimiento. Para saber cuánto pasaste a otra cuenta elegí también **Tipo → Transferencias**. Abrí el total de cada moneda para ver el promedio y los extremos. El **Resumen diario** considera cobros y pagos efectivos de la selección. Una reserva sigue en la cuenta. Un pago de resumen cancela deuda y una compra de tarjeta se muestra como consumo.
+
+En **Detalle y pagos** o **Detalle de transferencia** abrí **Ver recorrido del dinero**. Podés revisar una sugerencia, posponerla o rechazarla. Usá **Agregar una relación** para vincular varios pasos, devoluciones o posibles duplicados. Cada paso muestra sus vínculos. Podés quitar una relación manual. Vincular conserva los efectos contables de los registros. La coincidencia de importes no demuestra qué dinero pasó de una cuenta a otra.
+
+Si habías cargado como gasto y como ingreso un mismo traspaso, elegí **Convertir ambos en una transferencia** al revisar el par y comprobá los saldos previstos. Para un pago simple registrado una sola vez, **Corregir el tipo de operación** permite convertirlo o aplicarlo a un compromiso pendiente compatible. La operación anterior permanece anulada con su historial. Los pagos agrupados, reservas, movimientos con recibo o vinculados a Hábitos conservan sus controles específicos.
+
+### Entender cuánto entró y adónde fue
+
+Abrí **Análisis → ¿A dónde fue mi dinero?** y seleccioná una moneda. **Dinero movido** separa entradas, salidas y neto, incluidas las comisiones. **Consumo final** considera gastos y compras menos reintegros. Podés filtrar por mes, período financiero, año, categoría y tipo de operación. En caja también podés elegir una cuenta. Tocá una barra para abrir los registros que la componen. Las barras comparan volumen bruto. El filtro de calendario necesita una fecha de operación.
+
+En **Cuentas → Más opciones** se muestran los principales destinos y las fuentes de las entradas. Un traspaso puede verse como salida o entrada según la cuenta elegida. El flujo se calcula por moneda y no sustituye al saldo registrado.
 
 ## 7. Reservar dinero y registrar pagos
 

@@ -8,3 +8,4 @@ export * from "./institutions.ts";
 export * from "./quick-expense.ts";
 export * from "./quick-payment.ts";
 export * from "./photo-pdf.ts";
+export * from "./relations.ts";

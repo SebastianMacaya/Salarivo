@@ -1,6 +1,7 @@
 import { addMonths, financeSummary, initialRecordLimit, type FinanceChanges, type FinanceData, type FinanceRecords } from '@salarivo/finance';
 
 export const collections: Record<keyof FinanceRecords, string> = {
+  relations: 'Vínculos y conciliaciones',
   leases: 'Alquileres', habits: 'Hábitos de consumo', habitEvents: 'Operaciones de seguimiento',
   accounts: 'Cuentas', balances: 'Saldos', movements: 'Movimientos', payments: 'Pagos y cobros',
   transfers: 'Transferencias', cards: 'Tarjetas', categories: 'Categorías', loans: 'Préstamos',
@@ -57,7 +58,7 @@ export function financeCsv(data: FinanceData, kind: ExportKind, period: string, 
       }
     }
   } else {
-    for (const row of data[kind]) rows.push({ ...row });
+    for (const row of data[kind] ?? []) rows.push({ ...row });
   }
   if (!rows.length) return '';
   const keys = [...new Set(rows.flatMap(row => Object.keys(row)))];

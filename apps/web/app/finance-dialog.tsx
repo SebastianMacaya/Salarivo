@@ -25,7 +25,7 @@ function heading(editor: Editor) {
     case 'payment': return editor.rent ? editor.corrections ? 'Corregir pago de alquiler' : 'Pagar alquiler' : editor.payment ? 'Corregir operación' : ['income','refund'].includes(editor.items[0].kind) ? 'Registrar cobro' : 'Registrar pago';
     case 'account': return editor.account ? 'Editar cuenta' : editor.investment ? 'Agregar inversión' : 'Agregar cuenta';
     case 'balance': return 'Ajustar saldo';
-    case 'transfer': return 'Transferir entre mis cuentas';
+    case 'transfer': return editor.transfer ? 'Corregir transferencia' : 'Transferir entre mis cuentas';
     case 'card': return editor.card ? 'Editar tarjeta' : 'Nueva tarjeta';
     case 'loan': return editor.loan ? 'Editar préstamo' : 'Nuevo préstamo';
     case 'budget': return editor.budget ? 'Editar presupuesto' : 'Nuevo presupuesto';

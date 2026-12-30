@@ -131,11 +131,17 @@ export type Movement = RecordMeta & {
 };
 export type Payment = RecordMeta & {
   movementId: string; accountId: string; amount: Money; at: string;
-  reflected?: boolean; reversed?: boolean; groupId?: string; rent?: boolean; debit?: Money; method?: string;
+  reflected?: boolean; reversed?: boolean; groupId?: string; rent?: boolean; debit?: Money; method?: string; instrumentId?: string;
 };
 export type Transfer = RecordMeta & {
   fromId: string; toId: string; amount: Money; received: Money; at: string; reversed?: boolean;
-  fee?: Money; rate?: string; capital?: Money;
+  fee?: Money; rate?: string; capital?: Money; reference?: string;
+};
+// Decisions belong to the book. They never represent an additional posting.
+export type Relation = RecordMeta & {
+  recordId: string; relatedId?: string;
+  kind: "route" | "refund" | "duplicate" | "correction" | "review";
+  status: "confirmed" | "deferred" | "rejected" | "removed";
 };
 export type Loan = RecordMeta & {
   label: string; currency: Currency; bank?: string; institutionId?: string; principal: Money;
@@ -213,6 +219,7 @@ export type HabitEvent = RecordMeta & {
   };
 };
 export type FinanceRecords = {
+  relations: Relation[];
   leases: Lease[]; habits: Habit[]; habitEvents: HabitEvent[];
   accounts: Account[]; balances: Balance[]; movements: Movement[]; payments: Payment[];
   transfers: Transfer[]; cards: Card[]; categories: Category[]; loans: Loan[]; budgets: Budget[];
@@ -225,7 +232,7 @@ export type FinanceData = FinanceRecords & {
 
 export function emptyFinance(): FinanceData {
   return {
-    revision: 0, leases: [], habits: [], habitEvents: [], accounts: [], balances: [], movements: [], payments: [], transfers: [],
+    revision: 0, relations: [], leases: [], habits: [], habitEvents: [], accounts: [], balances: [], movements: [], payments: [], transfers: [],
     cards: [], categories: [], loans: [], budgets: [], rates: [], settings: [], rules: [],
     scenarios: [], receipts: [], quotes: [],
   };

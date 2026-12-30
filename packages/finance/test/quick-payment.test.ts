@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { emptyFinance, parseQuickPayment, quickPayment, receiptPayments, type Movement } from "../src/index.ts";
+import { emptyFinance, parseQuickPayment, quickPayment, receiptPayments, suggestReceiptPayment, type Movement } from "../src/index.ts";
 
 const period = "2026-03", at = "2026-03-04T12:00:00.000Z";
 const bill: Movement = { id: "bill", label: "Luz", amount: "600.45", currency: "ARS", period, kind: "expense", certainty: "confirmed" };
@@ -115,4 +115,38 @@ test("one proof belongs to the whole rent payment including a partial installmen
   const input = { label: "alquiler", period, at, currency: "ARS" as const, amount: "35.01" };
   assert.deepEqual(receiptPayments(data, input), data.payments);
   assert.equal(receiptPayments(data, { ...input, amount: "5.00", label: "expensas" }), undefined);
+  const grouped = suggestReceiptPayment(data, input, name => name === "Alquiler" ? "Alquiler" : undefined);
+  assert.deepEqual(grouped, { payments: data.payments, period, hint: "Alquiler conjunto" });
+  assert.equal(suggestReceiptPayment(data, { ...input, amount: "5.00" }, () => "Expensas"), undefined);
+  assert.equal(suggestReceiptPayment(data, input, name => name === "Expensas" ? name : undefined), "review");
+});
+
+test("captionless suggestions need the right payee in addition to currency, amount and local day", () => {
+  const data = sample();
+  const housing = { leaseId: "home", part: "service", joint: false, provider: "Empresa de prueba" } as const;
+  data.movements = [{ ...bill, housing, period: "2026-01" }, { ...bill, id: "food", label: "Comida", merchant: "Bazar QA" }];
+  const before = { id: "p1", accountId: "wallet", movementId: bill.id, at: "2026-03-04T01:00:00.000Z", amount: "25" };
+  const other = { ...before, id: "p2", movementId: "food" };
+  const request = { currency: "ARS" as const, at, amount: "25.00" };
+  const match = (name: string) => name === housing.provider ? "Luz" : undefined;
+  const first = { payments: [before], period: "2026-01", hint: "Luz" };
+  data.payments = [before];
+  assert.equal(suggestReceiptPayment(data, request, () => undefined), "review");
+  assert.equal(suggestReceiptPayment(data, { ...request, currency: "USD" }, match), undefined);
+  assert.equal(suggestReceiptPayment(data, { ...request, amount: "25.01" }, match), undefined);
+  assert.equal(suggestReceiptPayment(data, { ...request, date: "2026-03-04" }, match), "review");
+  data.payments.push(other);
+  assert.deepEqual(suggestReceiptPayment(data, request, match), first);
+  assert.deepEqual(suggestReceiptPayment(data, request, name => name === "Bazar QA" ? "Comercio" : undefined),
+    { payments: [other], period, hint: "Comercio" });
+  data.payments.push({ ...before, at, id: "p3" });
+  assert.equal(suggestReceiptPayment(data, request, match), "review");
+  assert.deepEqual(suggestReceiptPayment(data, { ...request, date: "2026-03-03" }, match), first);
+  data.payments = [{ ...before, reversed: true }, { ...before, id: "later", at: "2026-03-04T13:00:00.000Z" }];
+  assert.equal(suggestReceiptPayment(data, request, match), undefined);
+  data.payments = [before];
+  for (const change of [{ kind: "income" }, { kind: "refund" }, { cancelled: true }, { excluded: true }] as const) {
+    data.movements = [{ ...bill, housing, ...change }];
+    assert.equal(suggestReceiptPayment(data, request, match), undefined);
+  }
 });
