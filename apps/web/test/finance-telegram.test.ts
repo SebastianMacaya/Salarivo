@@ -36,3 +36,17 @@ test('Telegram rechaza invitaciones de otro bot, destinos externos y parámetros
     assert.throws(() => telegramState(data));
   }
 });
+
+test('Telegram solo conserva el permiso de compartir nombres del vínculo conectado', () => {
+  const connected = { status: 'connected', username, photos: true, phone: 'verified' };
+  assert.deepEqual(telegramState(connected), connected);
+  for (const paymentDetails of [true, false]) {
+    assert.deepEqual(telegramState({ ...connected, paymentDetails, account: 'omitida', label: 'omitido' }),
+      { ...connected, paymentDetails });
+  }
+  for (const paymentDetails of ['false', 1, null]) {
+    assert.throws(() => telegramState({ ...connected, paymentDetails }));
+  }
+  assert.deepEqual(telegramState({ status: 'pending', username, paymentDetails: true }), { status: 'pending', username });
+  assert.deepEqual(telegramState({ status: 'disconnected', paymentDetails: true }), { status: 'disconnected' });
+});

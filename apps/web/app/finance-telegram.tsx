@@ -5,7 +5,7 @@ import { telegramState, type TelegramState } from './finance-telegram-link';
 import styles from './finance-settings.module.css';
 
 type Props = { api: <T>(path: string, init?: RequestInit) => Promise<T> };
-type Action = { action: 'ticketAi'; enabled: boolean } | { action: 'connect' | 'photos'; token: string } | { action: 'renew' | 'disconnect' | 'disablePhotos' };
+type Action = { action: 'ticketAi' | 'paymentDetails'; enabled: boolean } | { action: 'connect' | 'photos'; token: string } | { action: 'renew' | 'disconnect' | 'disablePhotos' };
 
 function TokenForm({ action, busy, update, cancel }: {
   action: 'connect' | 'photos'; busy: boolean; update: (action: Action) => void; cancel?: () => void;
@@ -142,6 +142,17 @@ export function FinanceTelegram({ api }: Props) {
             <p>Telegram recibe la foto. Salarivo intenta leer el total con reconocimiento de texto (OCR). Revisá el importe antes de confirmar.</p>
             <p>Al confirmar, la foto se adjunta al pago como PDF privado. Después de la revisión de seguridad, podés descargarlo desde <strong>Adjuntos</strong> del pago. Si cancelás, Salarivo descarta la foto.</p>
           </>}
+          {state.photos && <div className={styles.stack}>
+            <h3>Elegir el pago de un comprobante</h3>
+            <p>Cada botón muestra el concepto, el importe y la cuenta. La fecha y la hora aparecen en el detalle.</p>
+            <p id="telegram-names-note">Si activás esta opción, Telegram recibe los nombres del pago y de la cuenta que usás en Salarivo. Ocultarlos solo afecta a los próximos mensajes.</p>
+            <p role="status">{state.paymentDetails ? 'Nombres de Salarivo visibles en tu chat privado' : 'Nombres de Salarivo ocultos'}</p>
+            <button type="button" className="button secondary" aria-describedby="telegram-names-note"
+              disabled={busy || (!state.paymentDetails && state.phone !== 'verified')}
+              onClick={() => update({ action: 'paymentDetails', enabled: !state.paymentDetails })}>
+              {state.paymentDetails ? 'Ocultar nombres en Telegram' : 'Mostrar nombres en Telegram'}
+            </button>
+          </div>}
           {state.photos && <div className={styles.stack}>
             <h3>Ayuda de IA para el total</h3>
             <p>Si la lectura local deja dudas y se pueden aislar las cifras, Salarivo envía solo ese recorte a GLM-OCR de Z.ai. El resto del ticket queda fuera de la consulta.</p>

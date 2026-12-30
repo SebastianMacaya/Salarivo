@@ -23,11 +23,11 @@ test("production database URLs require full certificate and hostname verificatio
 
 test("migration history detects edits and only returns unapplied files", async () => {
   const migrations = await loadMigrations();
-  assert.equal(migrations.length, 42);
-  assert.deepEqual(migrations.map(({ version }) => version), Array.from({ length: 42 }, (_, index) => index + 1));
+  assert.equal(migrations.length, 43);
+  assert.deepEqual(migrations.map(({ version }) => version), Array.from({ length: 43 }, (_, index) => index + 1));
   assert.deepEqual(
     migrations.at(-1) && { version: migrations.at(-1)!.version, name: migrations.at(-1)!.name },
-    { version: 42, name: "finance_relations" },
+    { version: 43, name: "telegram_payment_details" },
   );
   const migration = migrations[0];
   assert.ok(migration);
@@ -39,6 +39,13 @@ test("migration history detects edits and only returns unapplied files", async (
     () => pendingMigrations(migrations, [{ ...migration, checksum: "0".repeat(64) }]),
     /was modified/,
   );
+});
+
+test("Telegram payment details require photos and remain off by default", async () => {
+  const migration = (await loadMigrations()).find(({ version }) => version === 43);
+  assert.ok(migration);
+  assert.match(migration.sql, /ALTER TABLE finance_telegram\s+ADD COLUMN payment_details boolean NOT NULL DEFAULT false/);
+  assert.match(migration.sql, /CHECK \(NOT payment_details OR photo_token IS NOT NULL\)/);
 });
 
 test("confirmed employment country fills only missing active document snapshots", async () => {

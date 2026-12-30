@@ -25,6 +25,12 @@ function installTelegram(owner) {
     }
     if (body.action === 'photos') qa.options = { activationPending: true, phone: 'required' };
     if (body.action === 'ticketAi') qa.options.ticketAi = body.enabled;
+    if (body.action === 'paymentDetails') {
+      if (!qa.options.photos || typeof body.enabled !== 'boolean' || (body.enabled && qa.options.phone !== 'verified')) {
+        throw new Error('Invalid payment details request');
+      }
+      qa.options.paymentDetails = body.enabled;
+    }
     if (body.action === 'disablePhotos') qa.options = { photos: false, phone: 'verified' };
     if (body.action === 'disconnect') qa.status = 'disconnected';
     return Response.json({ data: { status: qa.status, username, ...qa.options } });
@@ -38,6 +44,7 @@ export async function telegramChecks({ browser, visit, click, change, panel, lay
   const summary = 'Gastos por Telegram';
   const field = page + '.querySelector("input[aria-describedby=telegram-token-note]")';
   const photoField = page + '.querySelector("input[aria-describedby=telegram-photos-note]")';
+  const namesButton = page + '.querySelector("button[aria-describedby=telegram-names-note]")';
   const link = page + '.querySelector("a[href*=\'?start=\']")';
   const title = '[...' + page + '.querySelectorAll("summary")].find(s=>s.textContent===' + JSON.stringify(summary) + ')';
   async function capture(name) {
@@ -73,6 +80,7 @@ export async function telegramChecks({ browser, visit, click, change, panel, lay
   assert.equal(await browser.evaluate('!!' + link), false);
   await capture('connected');
   assert.equal(await browser.evaluate('!!' + photoField), false);
+  assert.equal(await browser.evaluate('!!' + namesButton), false);
   assert.match(await browser.evaluate(page + '.innerText'), /\/verificar/);
   await browser.evaluate('window.__telegram.options = {phone:"verified"}');
   await click('Verificar conexión');
@@ -110,6 +118,11 @@ export async function telegramChecks({ browser, visit, click, change, panel, lay
   assert.match(await browser.evaluate(page + '.innerText'), /últimos 31 días/);
   assert.match(await browser.evaluate(page + '.innerText'), /Comprobante de luz/);
   assert.match(await browser.evaluate(page + '.innerText'), /revisión de seguridad.*Adjuntos.*Si cancelás, Salarivo descarta la foto/);
+  assert.match(await browser.evaluate(page + '.innerText'), /concepto, el importe y la cuenta.*fecha y la hora/);
+  assert.match(await browser.evaluate(page + '.innerText'), /Telegram recibe los nombres del pago y de la cuenta/);
+  assert.match(await browser.evaluate(page + '.innerText'), /Nombres de Salarivo ocultos/);
+  await click('Mostrar nombres en Telegram');
+  await browser.waitFor(page + '.innerText.includes("Nombres de Salarivo visibles en tu chat privado")');
   await click('Activar ayuda de IA');
   await browser.waitFor(page + '.innerText.includes("Ayuda de IA activada")');
   await capture('photos');
@@ -118,17 +131,22 @@ export async function telegramChecks({ browser, visit, click, change, panel, lay
   await browser.evaluate('window.__telegram.options.phone = "required"');
   await click('Verificar conexión');
   await browser.waitFor(page + '.innerText.includes("Para volver a cargar gastos")');
+  await click('Ocultar nombres en Telegram');
+  await browser.waitFor(page + '.innerText.includes("Nombres de Salarivo ocultos")');
+  assert.equal(await browser.evaluate(namesButton + '.disabled'), true);
   await browser.evaluate('window.__telegram.options.phone = "verified"');
   await click('Verificar conexión');
+  await browser.waitFor('!' + namesButton + '.disabled');
   await click('Desactivar fotos');
   await browser.waitFor(page + '.innerText.includes("Configurar fotos")');
+  assert.equal(await browser.evaluate('!!' + namesButton), false);
   assert.match(await browser.evaluate(page + '.innerText'), /Teléfono verificado/);
   await click('Desconectar bot');
   await click('Confirmar desconexión');
   await browser.waitFor(field);
   assert.deepEqual(await browser.evaluate('window.__telegram.calls'), [
     'get','connect','connect','get','renew','get','get','photos','photos','disablePhotos','photos','photos',
-    'get','ticketAi','ticketAi','get','get','disablePhotos','disconnect',
+    'get','paymentDetails','ticketAi','ticketAi','get','paymentDetails','get','disablePhotos','disconnect',
   ]);
   assert.equal(await browser.evaluate('window.__writes.length'), 0);
   assert.doesNotMatch(await browser.evaluate('[location.href,...Object.values(localStorage),...Object.values(sessionStorage)].join()'),

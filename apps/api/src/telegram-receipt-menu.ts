@@ -1,27 +1,64 @@
-import { buenosAiresDate, type Payment } from "@salarivo/finance";
+import { buenosAiresDate, findInstitution, type Currency, type Payment } from "@salarivo/finance";
 import type { PaymentProof } from "./finance-attachments.ts";
 
 export type ReceiptMatch = { payments: Payment[]; hint: string; period: string };
 export type MenuAction = "next" | "prev" | "back" | number;
-type Option = { date: string; time: string; detail: string; payments: PaymentProof["payments"] };
+export type PaymentDisplay = {
+  id: string; type: string | null; concept: string | null; account: string | null; institution: string | null;
+};
+type Option = { date: string; time: string; detail: string; button: string; payments: PaymentProof["payments"] };
 export type ReceiptMenu = {
   heading: string; options: Option[]; start: number; selected: number | null;
 };
 const pageSize = 5;
 const time = new Intl.DateTimeFormat("es-AR", { timeZone: "America/Argentina/Buenos_Aires",
   hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-const sources = new Map([["bank", "Banco"], ["wallet", "Billetera"], ["cash", "Efectivo"]]);
+const sources = new Map([["bank", "Banco"], ["wallet", "Billetera"], ["cash", "Efectivo"], ["investment", "Inversión"]]);
+const segments = new Intl.Segmenter("es", { granularity: "grapheme" });
+const letters = (text: string) => Array.from(segments.segment(text), part => part.segment);
 
-// No raw OCR, account names, private movement labels or IDs in the keyboard.
-export function receiptMenu(heading: string, matches: ReceiptMatch[], types: Map<string, string>): ReceiptMenu {
-  const options = matches.map(({ payments, period, hint }) => {
+// Free text is never a source of links, bank numbers or commands in the chat.
+// A rejected name falls back to the receipt hint or an institutional preset.
+function displayName(value?: string | null) {
+  const text = value?.normalize("NFKC").trim().replace(/\s+·\s+/gu, " ").replace(/\s+(?:0[1-9]|1[012])\/\d{4}$/u, "");
+  if (!text || text.length > 160 || !/^[\p{L}\p{M}\p{Nd} &'’(),+\-]+$/u.test(text)
+    || !/\p{L}/u.test(text) || text.replace(/[^\p{Nd}]/gu, "").length >= 4
+    || /\b(?:cbu|cvu|cuit|cuil|dni|iban|alias|cvv2?|cvc2?|pin|clave|contraseña|password|token|passcode)\b/iu.test(text)) return;
+  return text.replace(/ +/g, " ");
+}
+
+function compact(parts: string[], limit: number) {
+  return parts.length <= limit ? parts.join("") : parts.slice(0, limit - 1).join("").trimEnd() + "…";
+}
+
+// Reserve room for the whole amount and both names. The numbered message above
+// the keyboard retains the date, time, period and longer versions of the names.
+function choiceText(index: number, concept: string, total: string, account: string) {
+  const left = letters(concept), right = letters(account);
+  const prefix = (index + 1) + ". ";
+  const room = 34 - prefix.length - total.length - 6;
+  const leftRoom = Math.max(Math.floor(room / 2), room - right.length);
+  return prefix + compact(left, leftRoom) + " · " + total + " · " + compact(right, room - Math.min(leftRoom, left.length));
+}
+
+export function receiptMenu(heading: string, matches: ReceiptMatch[], display: Map<string, PaymentDisplay>,
+  currency: Currency, amount: string): ReceiptMenu {
+  // Each candidate matches this exact receipt total, including joint rent and partial payments.
+  const total = (currency === "ARS" ? "$" : "US$") + amount.replace(/,00$/, "");
+  const options = matches.map(({ payments, period, hint }, index) => {
     const first = payments[0]!;
-    const source = sources.get(types.get(first.accountId) ?? "");
+    const names = display.get(first.id);
+    const bank = names?.institution ? findInstitution(names.institution) : undefined;
+    const source = displayName(names?.account) ?? (bank && !bank.generic ? bank.name : undefined)
+      ?? sources.get(names?.type ?? "") ?? "Cuenta";
+    const concept = first.rent ? "Alquiler conjunto" : displayName(names?.concept)
+      ?? (hint === "Destinatario del comprobante" ? "Pago" : displayName(hint) ?? "Pago");
     const cycle = period.split("-").reverse().join("/");
     return {
       date: buenosAiresDate(first.at).split("-").reverse().join("/"),
       time: time.format(new Date(first.at)),
-      detail: [hint, source, "período " + cycle].filter(Boolean).join(" · "),
+      button: choiceText(index, concept, total, source),
+      detail: [compact(letters(concept), 64), total, compact(letters(source), 48), "período " + cycle].join(" · "),
       payments: payments.map(({ id, movementId }) => ({ id, movementId })),
     };
   });
@@ -53,7 +90,7 @@ export function renderMenu(menu: ReceiptMenu, nonce: string) {
   }
   const page = options.slice(start, start + pageSize);
   const rows = page.map((option, offset) => [{
-    text: (start + offset + 1) + " · " + option.date + " · " + option.time,
+    text: option.button,
     callback_data: "pick:" + nonce + ":" + (start + offset),
   }]);
   const nav = [];

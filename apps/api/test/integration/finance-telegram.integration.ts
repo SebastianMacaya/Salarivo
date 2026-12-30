@@ -316,7 +316,8 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
     }
     const exported = await privacyExport();
     const profile = exported.json().account.telegram;
-    assert.deepEqual(Object.keys(profile).sort(), ["createdAt", "linkedAt", "phoneRequired", "phoneVerifiedAt", "photos", "ticketAi", "username"]);
+    assert.deepEqual(Object.keys(profile).sort(), ["createdAt", "linkedAt", "paymentDetails", "phoneRequired", "phoneVerifiedAt", "photos", "ticketAi", "username"]);
+    assert.equal(profile.paymentDetails, false);
     assert.equal(profile.photos, false);
     assert.equal(profile.ticketAi, false);
     assert.equal(profile.phoneRequired, false);
@@ -359,7 +360,8 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
     await t.test("photos require the paired contact and confirmation, even after a successful download", async t => {
       const code = await pairing(connect);
       assert.equal((await webhook(message(23, code))).statusCode, 200);
-      const connected = { status: "connected", username: bot.username, photos: false, activationPending: false, ticketAi: false };
+      const connected = { status: "connected", username: bot.username, photos: false, activationPending: false,
+        ticketAi: false, paymentDetails: false };
       assert.deepEqual(await owner.status(), { ...connected, phone: "unset" });
       let update = 24;
       const unverified = (await webhook(message(update++, "Ya pagué la luz con MP"))).json();
@@ -534,6 +536,7 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
       assert.deepEqual(Object.keys(photoProfile).sort(), Object.keys(profile).sort());
       assert.ok(photoProfile.photos && photoProfile.phoneRequired && photoProfile.phoneVerifiedAt);
       assert.equal(photoProfile.ticketAi, true);
+      assert.equal(photoProfile.paymentDetails, false);
       const persisted = JSON.stringify(after) + secured.body
         + JSON.stringify((await pool.query("SELECT metadata_no_sensitive FROM audit_events")).rows)
         + JSON.stringify(telegram.sent) + JSON.stringify(telegram.edits);
@@ -711,9 +714,11 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
         // Independent setup with its own client quota. Keep both rate limits enabled.
         const setup = (payload: object) => server.inject({ method: "POST", url: connectionUrl, payload,
           headers: owner.headers, remoteAddress: "192.0.2.3" });
+        const details = (enabled: boolean) => setup({ action: "paymentDetails", enabled });
         async function connectPhotos() {
           const code = await pairing(connect, setup);
           await webhook(message(update++, code));
+          assert.equal((await details(true)).statusCode, 409);
           assert.equal((await setup({ action: "photos", token: telegram.token })).statusCode, 200);
           await webhook(message(update++, "/verificar"));
           await webhook(contact(update++, chatId));
@@ -723,14 +728,15 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
         const at = new Date(Date.now() - 44 * day).toISOString();
         const date = buenosAiresDate(at).split("-").reverse().join("/");
         const period = addMonths(financialPeriod(buenosAiresDate(at)), -1);
-        async function addPaid(user: typeof owner, source: string, paidAt = at) {
+        async function addPaid(user: typeof owner, source: string, paidAt = at, label = "Detalle privado") {
           const { revision, accounts } = await user.book();
-          const movement = { id: randomUUID(), label: "Detalle privado", merchant: "Eléctrica Austral",
+          const movement = { id: randomUUID(), label, merchant: "Eléctrica Austral",
             amount: "255", period, kind: "expense", currency: "ARS", certainty: "confirmed" };
           const payment = { id: randomUUID(), amount: "255.0", at: paidAt, accountId: source, movementId: movement.id };
           const created = await server.inject({ method: "POST", url: bookUrl, headers: user.headers, payload: {
             requestId: randomUUID(), revision, changes: { movements: [movement], payments: [payment],
-              ...(!accounts.length && { accounts: [{ id: source, label: "Cuenta privada", currency: "ARS" }] }) },
+              ...(!accounts.some(a => a.id === source) && { accounts: [{ id: source, type: "bank", currency: "ARS",
+                label: user === owner ? "Banco QA" : "Cuenta privada", last4: "6421", notes: "Datos internos" }] }) },
           } });
           assert.equal(created.statusCode, 200);
           return payment;
@@ -741,8 +747,16 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
         assert.ok(!before.settings[0]?.expenseAccountId);
         const count = await proofCount();
         const document = "Comprobante de pago\n" + date + "\n$ 255\nPara: Eléctrica Austral\nCliente privado";
+        let showNames = false;
         function checkPrivate(result: Outgoing) {
-          assert.doesNotMatch(JSON.stringify(result), /(?:Detalle|Cliente|Cuenta) privad|Austral|Billetera QA|Casa QA|synthetic_photo|documents\/|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}/i);
+          const output = JSON.stringify(result);
+          assert.doesNotMatch(output, /(?:Detalle|Cliente|Cuenta) privad|Austral|Casa QA|Datos internos|synthetic_photo|documents\/|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}/i);
+          if (!showNames) assert.doesNotMatch(output, /Billetera QA|Banco QA|Luz (?:casa|local)/i);
+          for (const button of result.reply_markup?.inline_keyboard.flat() ?? []) {
+            assert.doesNotMatch(button.text, /6421/);
+            assert.doesNotMatch(button.callback_data, /Billetera QA|Banco QA|Luz (?:casa|local)/i);
+          }
+          assert.doesNotMatch(result.text, /6421/);
         }
         async function readPhoto(ocr: string, caption?: string) {
           telegram.reader.ocr = ocr;
@@ -786,18 +800,23 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
         await receipts.test("choose a payment for one photo, revisit choices and attach only after confirmation", async () => {
           await connectPhotos();
           // Six candidates. The original already has a receipt and the other book is off limits.
-          const candidates = [];
+          const candidates = [], bankId = randomUUID();
           for (let hour = 15; hour >= 10; hour--) {
-            candidates.push(await addPaid(owner, accountId, buenosAiresDate(at) + "T" + hour + ":00:00.000Z"));
+            candidates.push(await addPaid(owner, hour % 2 ? accountId : bankId,
+              buenosAiresDate(at) + "T" + hour + ":00:00.000Z", hour % 2 ? "Luz casa" : "Luz local"));
           }
           const book = await owner.book();
           const initial = await proofCount();
-          const reads = telegram.reader.reads;
           const conversions = telegram.reader.conversions;
           function buttonsFor(page: Outgoing, action: string) {
             const buttons = page.reply_markup?.inline_keyboard.flat() ?? [];
             for (const button of buttons) assert.ok(Buffer.byteLength(button.callback_data) <= 64);
             return buttons.filter(button => button.callback_data.startsWith(action + ":")).map(b => b.callback_data);
+          }
+          function checkChoice(page: Outgoing, index: number, concept: string, account: string) {
+            const choice = page.reply_markup?.inline_keyboard.flat().filter(b => b.callback_data.startsWith("pick:"))[index];
+            assert.ok(choice && choice.text.includes(concept) && choice.text.includes(account), "Expected concept and source on the button");
+            assert.match(choice.text, /(?:ARS|\$)\s*255(?:,00)?\b/);
           }
           const messageId = () => 100 + telegram.sent.length;
           async function press(data: string, edited = true) {
@@ -809,8 +828,23 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
             checkPrivate(page);
             return page as Outgoing;
           }
+          assert.equal((await owner.status()).paymentDetails, false);
+          const generic = await readPhoto(document);
+          checkChoice(generic, 0, "Luz", "Billetera");
+          checkChoice(generic, 1, "Luz", "Banco");
+          await press(buttonsFor(generic, "cancel")[0]!, false);
+          const enabled = await details(true);
+          assert.equal(enabled.statusCode, 200);
+          assert.equal(enabled.json().data.paymentDetails, true);
+          assert.equal((await owner.status()).paymentDetails, true);
+          showNames = true;
+          const reads = telegram.reader.reads;
           const menu = await readPhoto(document);
           assert.match(menu.text, /ARS 255,00/);
+          checkChoice(menu, 0, "Luz casa", "Billetera QA");
+          checkChoice(menu, 1, "Luz local", "Banco QA");
+          assert.match(menu.text, /Luz local/);
+          assert.match(menu.text, /Banco QA/);
           const choices = buttonsFor(menu, "pick");
           assert.equal(choices.length, 5);
           assert.equal(buttonsFor(menu, "save").length, 0);
@@ -825,6 +859,7 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
           assert.notEqual((await webhook(wrongMessage)).json().method, "editMessageText");
           const last = await press(buttonsFor(menu, "next")[0]!, false);
           assert.equal(buttonsFor(last, "pick").length, 1);
+          checkChoice(last, 0, "Luz local", "Banco QA");
           assert.match(JSON.stringify(last), /07:00/);
           const first = await press(buttonsFor(last, "prev")[0]!);
           const current = buttonsFor(first, "pick");
@@ -833,9 +868,13 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
           const preview = await press(current[0]!);
           const old = confirmation(preview, /adjuntar comprobante/i);
           const again = await press(buttonsFor(preview, "back")[0]!);
+          checkChoice(again, 1, "Luz local", "Banco QA");
           assert.equal((await webhook(callback(update++, old.save, chatId, messageId(), true))).json().method, "answerCallbackQuery");
           const selected = await press(buttonsFor(again, "pick")[1]!);
           assert.match(selected.text, /11:00/);
+          assert.match(selected.text, /Luz local/);
+          assert.match(selected.text, /Banco QA/);
+          assert.doesNotMatch(selected.text, /Luz casa|Billetera QA/);
           assert.equal(await proofCount(), initial);
           await confirmPhoto(confirmation(selected, /adjuntar comprobante/i).save, true, messageId());
           assert.equal(telegram.reader.reads, reads + 1);
@@ -844,6 +883,7 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
 
           const caption = "Comprobante de eléctrica " + period.split("-").reverse().join("/");
           const named = await readPhoto(document, caption);
+          checkChoice(named, 0, "Luz casa", "Billetera QA");
           assert.equal(buttonsFor(named, "pick").length, 5);
           assert.equal(buttonsFor(named, "next").length, 0);
           const picked = await press(buttonsFor(named, "pick")[0]!, false);
@@ -854,7 +894,16 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
           assert.equal(await proofCount(), initial! + 1);
           assert.deepEqual(await owner.book(), book);
           assert.deepEqual(await other.book(), otherBefore);
+          const pendingChoice = await readPhoto(document);
+          const hide = await details(false);
+          assert.equal(hide.statusCode, 200);
+          assert.equal(hide.json().data.paymentDetails, false);
+          showNames = false;
+          const revoked = await webhook(callback(update++, buttonsFor(pendingChoice, "pick")[0]!, chatId, messageId()));
+          assert.equal(revoked.json().method, "answerCallbackQuery");
+          checkPrivate(revoked.json());
           const stale = await readPhoto(document);
+          checkChoice(stale, 0, "Luz", "Billetera");
           await addPaid(owner, accountId);
           const outdated = await press(buttonsFor(stale, "pick")[0]!, false);
           assert.match(outdated.text, /no está vigente/);

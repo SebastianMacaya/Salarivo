@@ -5,7 +5,7 @@ import { buenosAiresDate, emptyFinance, financialPeriod, initialRecordLimit, par
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { submitTicketCrop } from "./telegram-ticket-ocr.ts";
 import { readTelegramReceipt } from "./telegram-receipt.ts";
-import { advanceMenu, receiptMenu, renderMenu, type MenuAction, type ReceiptMatch, type ReceiptMenu } from "./telegram-receipt-menu.ts";
+import { advanceMenu, receiptMenu, renderMenu, type MenuAction, type PaymentDisplay, type ReceiptMatch, type ReceiptMenu } from "./telegram-receipt-menu.ts";
 import { botToken, object, openPhotoToken, protectToken, selectPhoto, telegramClient, TelegramPhotoQueue, type Photo } from "./telegram-photos.ts";
 import { financeOwnerGuard, saveBook } from "./finance-routes.ts";
 import { paymentsWithReceipt, savePaymentProof, type PaymentProof, type ReceiptStorage } from "./finance-attachments.ts";
@@ -212,10 +212,22 @@ async function preview(client: PoolClient, owner: string, event: Event & { kind:
         "\n¿Adjuntás la foto a este pago ya registrado? Tu saldo queda igual.", "attach", undefined, payments);
     }
     available.sort((a, b) => b.payments[0]!.at.localeCompare(a.payments[0]!.at));
-    const sources = await client.query<{ id: string; type: string }>(`SELECT id, payload->>'type' AS type
-      FROM finance_records WHERE user_id=$1 AND current_version AND collection='accounts' AND id=ANY($2::uuid[])`,
-      [owner, [...new Set(available.map(m => m.payments[0]!.accountId))]]);
-    const menu = receiptMenu(photoNote + total, available, new Map(sources.rows.map(a => [a.id, a.type])));
+    // A payment may come from a different account than the bill or today's default.
+    // Read only display fields, under the same verified binding lock as the preview.
+    const sources = await client.query<PaymentDisplay>(`SELECT p.id, a.payload->>'type' AS type,
+        CASE WHEN t.payment_details THEN a.payload->>'label' END AS account,
+        CASE WHEN t.payment_details THEN a.payload->>'institutionId' END AS institution,
+        CASE WHEN t.payment_details THEN m.payload->>'label' END AS concept
+      FROM finance_records p
+      JOIN finance_telegram t ON t.user_id=p.user_id
+      JOIN finance_records a ON a.user_id=p.user_id AND a.current_version AND a.collection='accounts'
+        AND a.id=(p.payload->>'accountId')::uuid
+      JOIN finance_records m ON m.user_id=p.user_id AND m.current_version AND m.collection='movements'
+        AND m.id=(p.payload->>'movementId')::uuid
+      WHERE p.user_id=$1 AND p.current_version AND p.collection='payments' AND p.id=ANY($2::uuid[])`,
+      [owner, available.map(m => m.payments[0]!.id)]);
+    const menu = receiptMenu(photoNote + total, available, new Map(sources.rows.map(row => [row.id, row])),
+      photo.currency, shown(photo.amount));
     const nonce = randomBytes(16).toString("base64url");
     const picker: Picker = { revision, file: photo.file, digest: photo.digest, menu };
     drafts.set(nonce, { binding, payment: true, expires: Date.now() + ttl, photo: picker });
@@ -405,6 +417,7 @@ async function processPhoto(job: PhotoWork, options: Options, state: State, log:
   if (result && "picker" in result) {
     // Only the public message goes to Telegram. Bind every menu action to its original bot message.
     try {
+      if (!state.drafts.has(result.nonce)) return;
       const sent = await bot.call("sendMessage", result.message);
       if (object(sent) && id(sent.message_id) && object(sent.chat) && sent.chat.id === event.chat) {
         result.picker.message = sent.message_id;
@@ -552,7 +565,7 @@ export function registerTelegramRoutes(app: FastifyInstance, options: Options) {
   });
 
   async function status(owner: string) {
-    const result = await pool.query(`SELECT username,linked_at,secret_hash,ticket_ai,photo_token IS NOT NULL AS photos,
+    const result = await pool.query(`SELECT username,linked_at,secret_hash,ticket_ai,payment_details,photo_token IS NOT NULL AS photos,
         CASE WHEN NOT phone_required THEN 'unset' WHEN phone_verified_at > now()-interval '30 days'
         THEN 'verified' ELSE 'required' END AS phone FROM finance_telegram WHERE user_id=$1`, [owner]);
     const link = result.rows[0];
@@ -560,7 +573,7 @@ export function registerTelegramRoutes(app: FastifyInstance, options: Options) {
     if (!link.linked_at) return { status: "pending", username: link.username };
     const activation = state.pending.get(link.secret_hash.toString("hex"));
     return { status: "connected", username: link.username, photos: link.photos, phone: link.phone, ticketAi: link.ticket_ai,
-      activationPending: !!activation && activation.expires > Date.now() };
+      paymentDetails: link.payment_details, activationPending: !!activation && activation.expires > Date.now() };
   }
 
   app.get(path, { preHandler }, async request => ({ data: await status(request.authUser!.id) }));
@@ -573,16 +586,23 @@ export function registerTelegramRoutes(app: FastifyInstance, options: Options) {
       if (binding) revoke(state, binding, true);
       return { data: { status: "disconnected" } };
     }
-    if (object(body) && body.action === "ticketAi" && typeof body.enabled === "boolean") {
-      const changed = await pool.query(`UPDATE finance_telegram SET ticket_ai=$2 WHERE user_id=$1
-        AND photo_token IS NOT NULL AND (NOT $2 OR phone_verified_at > now()-interval '30 days')`,
+    if (object(body) && (body.action === "ticketAi" || body.action === "paymentDetails") && typeof body.enabled === "boolean") {
+      const column = body.action === "ticketAi" ? "ticket_ai" : "payment_details";
+      const changed = await pool.query(`UPDATE finance_telegram SET ${column}=$2 WHERE user_id=$1
+        AND photo_token IS NOT NULL AND (NOT $2 OR phone_verified_at > now()-interval '30 days') RETURNING secret_hash`,
         [owner, body.enabled]);
       if (!changed.rowCount) throw new ApiError(409, "PHOTOS_REQUIRED", "Primero verificá tu teléfono y activá las fotos.");
-      if (!body.enabled) await pool.query("DELETE FROM telegram_ticket_ocr WHERE user_id=$1", [owner]);
+      if (!body.enabled && body.action === "ticketAi") await pool.query("DELETE FROM telegram_ticket_ocr WHERE user_id=$1", [owner]);
+      if (!body.enabled && body.action === "paymentDetails") {
+        const binding = changed.rows[0].secret_hash.toString("hex");
+        for (const [key, draft] of state.drafts) {
+          if (draft.binding === binding && draft.photo && "menu" in draft.photo) state.drafts.delete(key);
+        }
+      }
       return { data: await status(owner) };
     }
     if (object(body) && body.action === "disablePhotos") {
-      const row = await pool.query("UPDATE finance_telegram SET photo_token=NULL, ticket_ai=false WHERE user_id=$1 RETURNING secret_hash", [owner]);
+      const row = await pool.query("UPDATE finance_telegram SET photo_token=NULL, ticket_ai=false, payment_details=false WHERE user_id=$1 RETURNING secret_hash", [owner]);
       if (row.rowCount) revoke(state, row.rows[0].secret_hash.toString("hex"), false);
       await pool.query("DELETE FROM telegram_ticket_ocr WHERE user_id=$1", [owner]);
       return { data: await status(owner) };
