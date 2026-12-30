@@ -74,6 +74,10 @@ export async function leaseChecks(tools) {
   await click('Guardar concepto');
   await awaitWrite(4);
   assert.equal((await browser.evaluate('window.__book')).movements.at(-1).housing.joint,false);
+  const hero=await browser.evaluate(page+'.querySelector("[aria-label=\\"Costo de vivienda\\"]").innerText');
+  assert.match(hero,/Alquiler pagado/);
+  assert.match(hero,/Nueva provisión · Estimado · [^\n]*31,21/);
+  assert.doesNotMatch(hero,/Pago parcial|Nueva provisión pendiente/);
   await panel('movements');
   await layout('lease-ledger',390,true);
   await panel('leases');
@@ -84,7 +88,7 @@ export async function leaseChecks(tools) {
   assert.equal(await browser.evaluate('window.__writes.length'),4);
   await browser.evaluate('document.querySelector("[aria-label=\\"Ocultar importes\\"]").click()');
   await render();
-  assert.doesNotMatch(await text(),/Departamento de prueba|730,00|800,00|3\.200,00/);
+  assert.doesNotMatch(await text(),/Departamento de prueba|Nueva provisión|31,21|730,00|800,00|3\.200,00/);
   await browser.evaluate('document.querySelector("[aria-label=\\"Mostrar importes\\"]").click()');
   await render();
   await serviceChartChecks(tools,structuredClone(linked));
@@ -239,7 +243,10 @@ async function serviceChecks({ browser, visit, verifyWrites, click, panel, layou
   assert.equal(lines[0].id,originalId);
   assert.ok(lines.every(m=>m.housing.leaseId===book.leases[0].id && m.housing.part==='service' && m.certainty==='confirmed'));
   assert.match(await browser.evaluate(services+'.innerText'),/42,25/);
-  assert.match(await browser.evaluate(page+'.querySelector("[aria-label=\\"Costo de vivienda\\"]").innerText'),/863,49/);
+  const hero=await browser.evaluate(page+'.querySelector("[aria-label=\\"Costo de vivienda\\"]").innerText');
+  assert.match(hero,/863,49/);
+  assert.match(hero,/Gas pendiente · [^\n]*12,20/);
+  assert.match(hero,/Luz pendiente · [^\n]*42,25/);
   for (const width of [360,390,430,768,1366,1920]) {
     await browser.viewport(width,width<768?844:1010);
     await layout('lease-services',width,[360,1366].includes(width));

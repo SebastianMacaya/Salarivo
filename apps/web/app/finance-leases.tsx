@@ -10,7 +10,7 @@ import { LeaseImport } from './finance-lease-import';
 import { LeaseScenarios } from './finance-lease-scenarios';
 import { CreateLease, LeaseIncome, LeaseLine, type LeaseProps, type ServicePreset } from './finance-lease-forms';
 import { LeaseReserve } from './finance-lease-reserve';
-import { UpcomingUpdate, housingNotices, housingStatus } from './finance-lease-notices';
+import { UpcomingUpdate, housingNotices, SeparateBills } from './finance-lease-notices';
 import { RentalPayment } from './finance-rental';
 import { ServiceChart } from './finance-service-chart';
 import { serviceKind } from './finance-service-history';
@@ -104,7 +104,7 @@ function MonthlyServices({month,lease,go}:Pick<Props,'month'|'lease'|'go'>) {
           {h.units&&<small>{h.units.replace('.',',')} {h.unit}</small>}
         </span>
         <span><strong>{m.amount?money(m.amount,lease.currency):'Por confirmar'}</strong>
-          <small>{m.certainty!=='confirmed'&&'Estimado · '}{h.settledExternally?'Pagado al proveedor':statusLabels[m.status]}</small>
+          <small>{m.certainty!=='confirmed'?'Estimado':h.settledExternally?'Pagado al proveedor':statusLabels[m.status]}</small>
           {h.include===false&&<small>Fuera del total</small>}
         </span>
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
@@ -117,12 +117,11 @@ function MonthlyServices({month,lease,go}:Pick<Props,'month'|'lease'|'go'>) {
 
 function Overview({workspace,lease,month,previous,go,history:months}:Props) {
   const {data,rentals,open}=workspace;
-  const {items,total,rent,income}=month;
+  const {items,total,rent,income,settlement}=month;
   const costs = housingMetrics(total,income,lease.income?.target);
   const rental = items.find(m=>m.housing?.part==='rent');
   const grouped = items.find(m=>m.housing!.joint && rentals.byItem.has(m.id));
   const batch = grouped && rentals.byItem.get(grouped.id);
-  const due = items.filter(m=>m.due && m.status!=='paid').map(m=>m.due!).sort()[0];
   const alerts = housingNotices(workspace,lease,month);
   const targetIds=new Set(items.map(m=>m.id));
   const history = [...rentals.byPayment.values()].filter(ps=>ps.some(p=>targetIds.has(p.movementId)));
@@ -133,9 +132,14 @@ function Overview({workspace,lease,month,previous,go,history:months}:Props) {
     <div className={ui.column}>
       <section className={ui.hero} aria-label="Costo de vivienda">
         <div className={ui.row}><span className={ui.tag}>Mi vivienda · {periodLabel(month.period)}</span>
-          <span>{housingStatus(month)}</span></div>
-        <strong className={ui.amount}>{value(total)}</strong>
-        <p>{month.estimated?'Estimado':'Costo mensual'}{costs.share&&<> · {percent(costs.share)} del ingreso de referencia</>}</p>
+          <strong>{settlement.status}</strong></div>
+        <strong className={ui.amount}>{value(settlement.total)}</strong>
+        {settlement.paid!=='0.00' && settlement.pending!=='0.00' &&
+          <p>Pagaste {value(settlement.paid)} · Resta del alquiler {value(settlement.pending)}</p>}
+        {settlement.due && <small>Vencimiento del alquiler · {dateLabel(settlement.due)}</small>}
+        <SeparateBills month={month} currency={lease.currency}/>
+        <p>{month.estimated?'Costo mensual estimado':'Costo mensual'}{total!==settlement.total&&<> · <strong>{value(total)}</strong></>}
+          {costs.share&&<> · {percent(costs.share)} del ingreso de referencia</>}</p>
         {costs.share&&<div aria-hidden="true" className={ui.track}>
           <span style={{width:Math.min(100,Number(shareOfRent))+'%'}}/>
           <span style={{width:Math.max(0,Math.min(100,Number(costs.share))-Number(shareOfRent))+'%'}}/>
@@ -144,10 +148,7 @@ function Overview({workspace,lease,month,previous,go,history:months}:Props) {
           <span><small>Alquiler</small><strong>{value(rent)}</strong><small>{percent(shareOfRent)} del ingreso</small></span>
           <span><small>Gastos adicionales</small><strong>{value(total&&rent?decimal(cents(total)-cents(rent)):null)}</strong></span>
         </div>
-        {month.associated && month.associated!==total&&<p>Liquidación conjunta · {value(month.associated)}</p>}
-        <p>Próximo vencimiento · {due?dateLabel(due):month.pending==='0.00'?'Saldado':'Sin fecha confirmada'}</p>
         <small>Próximo ajuste · {lease.nextUpdate?dateLabel(lease.nextUpdate):'Fecha por confirmar'}</small>
-        {month.paid!=='0.00'&&<small>Pagaste {value(month.paid)} · Pendiente {value(month.pending)}</small>}
         {month.reserved!=='0.00'&&<small>Reservado · {value(month.reserved)}</small>}
         <div className={ui.actions}>
           {!!batch?.pending.length&&<button onClick={()=>open({type:'payment',items:batch.pending,rent:true})}>Ya lo pagué</button>}
@@ -186,7 +187,7 @@ function Overview({workspace,lease,month,previous,go,history:months}:Props) {
           return <details key={m.id}>
             <summary>
               <div className={ui.row}><strong>{m.label}</strong><strong>{value(m.amount)}</strong></div>
-              <small>{m.certainty==='confirmed'?'Confirmado':'Estimado'} · {m.status==='paid'?'Pagado':m.status==='partial'?'Pago parcial':'Pendiente'}
+              <small>{m.certainty==='confirmed'?'Confirmado · '+statusLabels[m.status]:'Estimado'}
                 {income&&m.amount&&<> · {percent(housingMetrics(m.amount,income).share)} del ingreso</>}
                 {delta&&<> · {percent(delta)} vs. mes anterior</>}</small>
             </summary>
@@ -236,15 +237,17 @@ function History({workspace,lease,month,history,go}:Props) {
     <div className={ui.row}>Pagado {year?'en los períodos del año':'desde el inicio'} <strong>{val(rows.length?sumMoney(rows.map(m=>m.paid)):null)}</strong></div>
     <div className={ui.row}>Total de meses con importe · incluye estimaciones <strong>{val(rows.some(m=>m.total)?sumMoney(rows.flatMap(m=>m.total?[m.total]:[])):null)}</strong></div>
     <small>{rows.filter(m=>!m.missing).length} períodos con total conocido{year?' de 12':''}. Los faltantes quedan fuera de la suma.</small>
-    {table?<div className={ui.table}><table><thead><tr>{['Mes','Alquiler','Expensas','Servicios','Total','Ingreso','Esfuerzo','Pago'].map(col=><th key={col}>{col}</th>)}</tr></thead>
+    {table?<div className={ui.table}><table><thead><tr>{['Mes','Alquiler','Expensas','Servicios','Total','Ingreso','Esfuerzo','Estado'].map(col=><th key={col}>{col}</th>)}</tr></thead>
       <tbody>{rows.map(m=><tr key={m.period}><td>{periodLabel(m.period)}</td><td>{val(m.rent)}</td><td>{val(m.fees)}</td>
         <td>{val(m.services)}</td><td>{val(m.total)}{m.estimated&&' (est.)'}</td><td>{val(m.income)}</td>
-        <td>{percent(housingMetrics(m.total,m.income).share)}</td><td>{housingStatus(m)}</td></tr>)}</tbody></table></div>:
+        <td>{percent(housingMetrics(m.total,m.income).share)}</td><td>{m.settlement.status}<SeparateBills month={m} currency={lease.currency}/></td></tr>)}</tbody></table></div>:
       rows.slice().reverse().map(m=>{
         const delta=(n:number)=>changeIn(m.total,history.find(x=>x.period===addMonths(m.period,n))?.total??null);
         return <article key={m.period}>
           <div className={ui.row}><strong>{periodLabel(m.period)}</strong><strong>{val(m.total)}</strong></div>
-          <small>{housingStatus(m)} · {m.missing?'Incompleto':m.estimated?'Estimación':'Confirmado'} {m.lastPayment&&' · '+timestampLabel(m.lastPayment)}</small>
+          <small>{m.settlement.status}{m.settlement.lastPayment&&' · '+timestampLabel(m.settlement.lastPayment)}</small>
+          <SeparateBills month={m} currency={lease.currency}/>
+          <small>{m.missing?'Costo mensual incompleto':m.estimated?'Costo mensual estimado':'Costo mensual confirmado'}</small>
           <p>Alquiler {val(m.rent)} · Expensas {val(m.fees)} · Servicios y otros {val(m.services)}</p>
           <small>Ingreso {val(m.income)} · Esfuerzo {percent(housingMetrics(m.total,m.income).share)}</small>
           <small>Mensual {percent(delta(-1))} · Interanual {percent(delta(-12))}</small>

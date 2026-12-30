@@ -50,6 +50,7 @@ Enviá una foto clara por vez, como foto de Telegram, con el total visible. Revi
 | --- | --- | --- |
 | Buscar un pago registrado y adjuntarle la foto | Dejalo vacío | **Adjuntar comprobante** |
 | Registrar un alquiler pendiente cuando el concepto de la transferencia dice «Alquiler» o «Alquileres» | Dejalo vacío | Elegí un mes si hay varios y tocá **Registrar pago** |
+| Registrar luz, gas u otro servicio que pagás aparte | Dejalo vacío | Revisá el servicio, elegí el mes si hay varios y tocá **Registrar pago** |
 | Cargar un gasto nuevo con su ticket | `merienda MP` | **Guardar** |
 | Registrar un pago y adjuntar el comprobante | `Pagué luz MP` | **Registrar pago** |
 | Pagar el alquiler conjunto de un mes específico | `Pago alquiler 03/2027` | **Registrar pago** |
@@ -57,7 +58,9 @@ Enviá una foto clara por vez, como foto de Telegram, con el total visible. Revi
 
 En las transferencias de Santander, el bot reconoce «Importe debitado». Si identifica al banco en el encabezado y omitís la cuenta en el pie, te propone la única cuenta activa de Santander en esa moneda. Si hay varias o falta la cuenta, te pide que la indiques.
 
-**Alquiler con la foto sola.** El bot busca primero un pago registrado. Si lo encuentra, te ofrece adjuntar la foto o te avisa que ya tiene comprobante. Si reconoce un pago de alquiler sin registrar, busca los meses con importes confirmados que admiten el pago completo o parcial. Si hay varios, cada botón muestra mes y año, importe y cuenta. Si hay uno, pasás directamente a la revisión. Un mes con dos viviendas compatibles requiere revisión en Salarivo.
+**Alquiler y servicios con la foto sola.** El bot busca primero un pago registrado. Si lo encuentra, te ofrece adjuntar la foto o te avisa que ya tiene comprobante. Si reconoce un pago de alquiler o servicio sin registrar, busca los meses con importes confirmados que admiten el pago completo o parcial. Si hay varios, cada botón muestra mes y año, importe y origen. Si hay uno, pasás directamente a la revisión. Un mes con dos facturas compatibles del mismo servicio requiere revisión en Salarivo.
+
+El comprobante debe indicar que el pago se realizó. EDERSA permite identificar la luz y Camuzzi, el gas. Para otros servicios, completá el nombre o el proveedor de la factura en **Servicios del mes**. Si ocultás los nombres en Telegram, un servicio personalizado puede aparecer como «Servicio». La factura sin pagar, un importe aislado o un cargo incluido en la liquidación del alquiler no generan un pago independiente.
 
 Revisá el mes, el origen y cuánto quedará pendiente. La fecha de ejecución leída corresponde al día del pago, aunque pagues por adelantado. Se usa la hora del mensaje y, si falta la fecha, también el día del mensaje. **Volver a elegir** conserva la foto. Solo **Registrar pago** registra el mes elegido y adjunta un único comprobante al pago conjunto. Si el concepto es poco claro, usá `Pago alquiler MM/AAAA` como pie de foto.
 
@@ -251,6 +254,8 @@ Si cambia la sesión, otra pestaña guarda una edición o se interrumpe la conex
 ## 15. Alquileres y gastos de vivienda
 
 Entrá en **Finanzas → Compromisos → Alquileres** o en **Pagos → Alquileres** desde el celular. El mes de la cabecera es el período del presupuesto. Puede empezar el mes anterior si elegiste usar el calendario de cobros.
+
+**Mi vivienda** muestra el estado de la liquidación de alquiler y, por separado, qué servicios te quedan por pagar, con el nombre y el importe restante de cada uno. Podés tener el alquiler pagado y el gas pendiente. El costo mensual incluye los conceptos que elegiste sumar, aunque se paguen aparte. Una estimación aparece identificada hasta que confirmes el importe.
 
 ### Registrar una vivienda
 

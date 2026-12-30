@@ -6,6 +6,7 @@ type Request = {
   label: string; amount: string; currency: Currency; period: string; accountId: string; at: string;
 };
 type PaymentInput = Omit<Request, "label" | "period">;
+type ServiceMatch = (label: string, provider?: string, merchant?: string) => string | undefined;
 type Preview = { issue: string } | {
   amount: string; pending: string; rental: boolean; changes: FinanceChanges;
 };
@@ -76,7 +77,7 @@ export function receiptPayments(data: FinanceData, request: Omit<Request, "accou
 // The payment day can differ from the obligation's billing period.
 export function suggestReceiptPayments(data: Pick<FinanceData, "movements" | "payments">,
   request: Pick<Request, "currency" | "amount" | "at"> & { date?: string },
-  match: (name: string) => string | undefined) {
+  match: (name: string) => string | undefined, matchService?: ServiceMatch) {
   const movements = new Map(data.movements.map(m => [m.id, m]));
   const groups = receiptGroups(data.payments, request).filter(group => group.every(p => {
     const m = movements.get(p.movementId);
@@ -90,6 +91,15 @@ export function suggestReceiptPayments(data: Pick<FinanceData, "movements" | "pa
     const items = payments.map(p => movements.get(p.movementId)!);
     const period = items[0]!.period;
     if (items.some(m => m.period !== period)) return [];
+    const bill = items[0]!;
+    // A re-sent proof must also find a bill originally chosen through a provider alias.
+    if (matchService && !first.rent && bill.kind === "expense") {
+      const hint = matchService(bill.label, bill.housing?.provider, bill.merchant);
+      if (hint && (hint !== "Servicio" || bill.housing || words(bill.group ?? "") === "servicios")) {
+        return [{ payments, period, hint }];
+      }
+      if (bill.housing?.part === "service" || bill.housing?.part === "fee") return [];
+    }
     const names = items.filter(m => !first.rent || m.housing?.part === "rent")
       .flatMap(m => [m.housing?.provider, m.merchant, m.label]);
     if (first.rent) names.push("Alquiler");
@@ -118,16 +128,27 @@ export function quickPayment(data: FinanceData, request: Request, id: () => stri
   return paymentPreview(data, request, rows, !!rent, id);
 }
 
+function receiptObligations(data: FinanceData, at: string) {
+  const { allItems } = financeSummary(data, buenosAiresDate(at).slice(0, 7), { asOf: at, carry: false });
+  const { byItem } = rentIndex(allItems, data.payments);
+  return { allItems, byItem, payments: Map.groupBy(data.payments, p => p.movementId) };
+}
+
+type MonthChoice = { period: string; pending: string; changes: FinanceChanges };
+
+// A month button cannot distinguish two properties or two providers in the same period.
+function distinctMonths<T extends MonthChoice>(choices: T[]) {
+  return [...Map.groupBy(choices, c => c.period).values()].flatMap(group => group.length === 1 ? group : [])
+    .sort((a, b) => a.period.localeCompare(b.period));
+}
+
 // A receipt identifies a debit, not a billing period. Offer only distinct months
 // where the entire confirmed group can accept that debit without changing the bill.
 export function pendingRentPayments(data: FinanceData, request: PaymentInput, id: () => string) {
-  type Choice = { period: string; pending: string; changes: FinanceChanges };
-  const choices = new Map<string, Choice | null>();
+  const choices: MonthChoice[] = [];
   if (!request.amount || !validAccount(data, request)) return [];
-  const { allItems } = financeSummary(data, buenosAiresDate(request.at).slice(0, 7), { asOf: request.at, carry: false });
-  const { byItem } = rentIndex(allItems, data.payments);
+  const { byItem, payments } = receiptObligations(data, request.at);
   const originals = new Map(data.movements.map(m => [m.id, m]));
-  const payments = Map.groupBy(data.payments, p => p.movementId);
   for (const { pending } of new Set(byItem.values())) {
     const first = pending[0];
     if (!first || first.currency !== request.currency) continue;
@@ -135,10 +156,33 @@ export function pendingRentPayments(data: FinanceData, request: PaymentInput, id
       payments: pending.flatMap(m => payments.get(m.id) ?? []) };
     const result = paymentPreview(group, request, pending, true, id);
     if ("issue" in result) continue;
-    const { period } = first;
-    choices.set(period, choices.has(period) ? null : { period, pending: result.pending, changes: result.changes });
+    choices.push({ period: first.period, pending: result.pending, changes: result.changes });
   }
-  return [...choices.values()].filter(choice => choice !== null).sort((a, b) => a.period.localeCompare(b.period));
+  return distinctMonths(choices);
+}
+
+// The matcher returns a public service hint. A provider alone ("Servicio") needs an
+// explicit service classification in the book, never just a matching amount.
+export function pendingServicePayments(data: FinanceData, request: PaymentInput,
+  match: ServiceMatch, id: () => string) {
+  const choices: (MonthChoice & { hint: string; label: string })[] = [];
+  if (!request.amount || !validAccount(data, request)) return [];
+  const { allItems, byItem, payments } = receiptObligations(data, request.at);
+  for (const item of allItems) {
+    const { housing, label, period } = item;
+    if (item.kind !== "expense" || item.currency !== request.currency || item.cardId || item.loanId ||
+      item.reservationOnly || item.historical || item.unbilled || byItem.has(item.id)) continue;
+    const group = words(item.group ?? "");
+    if (group === "vivienda" || /^alquiler(?: |$)/.test(group)) continue;
+    if (housing && (housing.joint !== false || housing.settledExternally ||
+      (housing.part !== "service" && housing.part !== "fee"))) continue;
+    const hint = match(label, housing?.provider, item.merchant);
+    if (!hint || (hint === "Servicio" && !housing && group !== "servicios")) continue;
+    const result = paymentPreview({ ...data, payments: payments.get(item.id) ?? [] }, request, [item], false, id);
+    if ("issue" in result) continue;
+    choices.push({ period, pending: result.pending, changes: result.changes, hint, label });
+  }
+  return distinctMonths(choices);
 }
 
 function paymentPreview(data: FinanceData, request: PaymentInput, rows: MovementView[], rental: boolean, id: () => string): Preview {

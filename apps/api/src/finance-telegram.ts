@@ -1,11 +1,11 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { currentLegalAcknowledgementsSql, pool, withTransaction, type PoolClient } from "@salarivo/database";
 import { buenosAiresDate, emptyFinance, financialPeriod, findInstitution, initialRecordLimit, matchInstitution, parseQuickExpense, parseQuickPayment,
-  pendingRentPayments, quickPayment, receiptPayments, suggestCategory, suggestReceiptPayments, type FinanceChanges } from "@salarivo/finance";
+  pendingRentPayments, pendingServicePayments, quickPayment, receiptPayments, suggestCategory, suggestReceiptPayments, type FinanceChanges } from "@salarivo/finance";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { submitTicketCrop } from "./telegram-ticket-ocr.ts";
-import { readTelegramReceipt } from "./telegram-receipt.ts";
-import { advanceMenu, receiptMenu, rentMenu, renderMenu, type MenuAction, type PaymentDisplay, type ReceiptMatch, type ReceiptMenu } from "./telegram-receipt-menu.ts";
+import { readTelegramReceipt, servicePattern } from "./telegram-receipt.ts";
+import { advanceMenu, periodMenu, receiptMenu, renderMenu, serviceName, type MenuAction, type PaymentDisplay, type ReceiptMatch, type ReceiptMenu } from "./telegram-receipt-menu.ts";
 import { botToken, object, openPhotoToken, protectToken, selectPhoto, telegramClient, TelegramPhotoQueue, type Photo } from "./telegram-photos.ts";
 import { financeOwnerGuard, saveBook } from "./finance-routes.ts";
 import { paymentsWithReceipt, savePaymentProof, type PaymentProof, type ReceiptStorage } from "./finance-attachments.ts";
@@ -158,10 +158,11 @@ async function identifyReceipt(client: PoolClient, owner: string, receipt: Recei
   const result = suggestReceiptPayments({
     payments: records.rows.map(r => ({ ...r.payload, id: r.id })),
     movements: records.rows.map(r => ({ ...r.movement, id: r.movement_id })),
-  }, { currency, amount, at: instant, ...(clues.date && { date: clues.date }) }, clues.match);
+  }, { currency, amount, at: instant, ...(clues.date && { date: clues.date }) }, clues.match, clues.matchService);
   if (result && result !== "review") return result;
   // An exact existing match always wins, even when its receipt is already attached.
   if (clues.rent) return "rent";
+  if (clues.matchService) return "service";
   if (result) return result;
   // Keep the existing new-expense preview for recognizable shop tickets only.
   if (clues.paymentDocument || !receipt.label || (clues.date && clues.date !== buenosAiresDate(instant))) return "review";
@@ -171,7 +172,8 @@ async function preview(client: PoolClient, owner: string, event: Event & { kind:
   binding: string, drafts: Map<string, Draft>, verified: boolean, receipt?: PhotoInput, assisted = false) {
   const { text, chat, at } = event;
   if ((text.startsWith("/") && !/^\/pago\b/i.test(text)) || (!text && !receipt)) return say(chat, help);
-  const book = await client.query("SELECT revision FROM finance_books WHERE user_id = $1 FOR SHARE", [owner]);
+  const book = await client.query(`SELECT b.revision, t.payment_details FROM finance_books b
+    JOIN finance_telegram t ON t.user_id=b.user_id WHERE b.user_id=$1 FOR SHARE OF b`, [owner]);
   if (!book.rowCount) return say(chat, "Agregá una cuenta en Finanzas antes de cargar gastos.");
   if (receipt && !verified) return say(chat, verifyHelp);
   let instant = new Date(at).toISOString();
@@ -239,24 +241,24 @@ async function preview(client: PoolClient, owner: string, event: Event & { kind:
       photo.currency, shown(photo.amount));
     return choose(menu, photo);
   }
-  let rent: PhotoInput | undefined;
+  let bill: PhotoInput | undefined;
   if (receipt && !text) {
     const suggestion = await identifyReceipt(client, owner, receipt, instant);
     if (suggestion === "review") return say(chat, "Leí " + receipt.currency + " " + shown(receipt.amount) +
       ". No pude identificar un único pago. Reenviá la foto con «Comprobante de» y el nombre del gasto, por ejemplo «Comprobante de luz». " +
       "Podés agregar el período MM/AAAA. Para un gasto nuevo, escribí «merienda MP» en la foto. No se guardó nada.");
-    if (suggestion === "rent") {
-      rent = receipt;
+    if (suggestion === "rent" || suggestion === "service") {
+      bill = receipt;
       // The execution day and the month being settled are independent. Keep the message's local time.
-      if (rent.clues?.date) {
-        instant = new Date(at + Date.parse(rent.clues.date) - Date.parse(buenosAiresDate(instant))).toISOString();
+      if (bill.clues?.date) {
+        instant = new Date(at + Date.parse(bill.clues.date) - Date.parse(buenosAiresDate(instant))).toISOString();
       }
     } else if (suggestion) return attach(suggestion, receipt);
   }
   const data = emptyFinance();
   const rows = await client.query(`SELECT collection, id, payload FROM finance_records WHERE user_id = $1
     AND current_version AND (collection IN ('accounts','settings') OR (NOT $2::boolean AND collection IN ('categories','rules')))
-    ORDER BY created_at,id`, [owner, !!rent]);
+    ORDER BY created_at,id`, [owner, !!bill]);
   for (const row of rows.rows) {
     const list: { id: string }[] = data[row.collection as "accounts" | "categories" | "rules" | "settings"];
     list.push({ ...row.payload, id: row.id });
@@ -265,7 +267,7 @@ async function preview(client: PoolClient, owner: string, event: Event & { kind:
   const attachOnly = proofLabel.test(text);
   const proofHelp = "Para adjuntar sin registrar otro pago, escribí «Comprobante de» y el nombre del gasto en la foto, por ejemplo «Comprobante de luz». Podés agregar el período MM/AAAA.";
   if (attachOnly ? !receipt : /\b(?:comprobante|adjuntar?)\b/i.test(text)) return say(chat, proofHelp);
-  const payment: ReturnType<typeof parseQuickPayment> = rent ? { label: "alquiler", amount: "", currency: rent.currency }
+  const payment: ReturnType<typeof parseQuickPayment> = bill ? { label: bill.clues?.rent ? "alquiler" : "servicio", amount: "", currency: bill.currency }
     : parseQuickPayment(attachOnly ? text.replace(proofLabel, "pagué") : text, data, receipt?.currency);
   if (payment && !verified) return say(chat, verifyHelp);
   const parsed = payment ?? parseQuickExpense(receipt ? receipt.currency + " " + receipt.amount + " " + text : text, data);
@@ -294,7 +296,9 @@ async function preview(client: PoolClient, owner: string, event: Event & { kind:
       ". Reenviá la foto con el nombre de la cuenta en el pie o revisá el pago en Salarivo. No se guardó nada.");
   }
   if (receipt && !account && !attachOnly) {
-    if (rent) return say(chat, "Detecté un alquiler. Reenviá la foto con «Pago alquiler» y el nombre de la cuenta en " +
+    if (bill?.clues?.matchService) return say(chat, "No pude identificar un único pago. Para registrar un servicio necesitás una cuenta en " +
+      currency + ". Indicá el servicio y la cuenta en el pie de foto, por ejemplo «Pagué luz MP». No se guardó nada.");
+    if (bill) return say(chat, "Detecté un alquiler. Reenviá la foto con «Pago alquiler» y el nombre de la cuenta en " +
       currency + ". No se guardó nada.");
     return say(chat, "Leí " + currency + " " + shown(receipt.amount) +
       ". Falta la cuenta. Mandá la foto con el nombre de tu cuenta o escribí el gasto completo. No se guardó.");
@@ -310,44 +314,58 @@ async function preview(client: PoolClient, owner: string, event: Event & { kind:
   const period = payment?.period ?? financialPeriod(date, data.settings);
   const via = parsed.accountId ? "Cuenta indicada" : bank ? bank + " según comprobante" : "Cuenta predeterminada";
   const when = via + " · " + date.split("-").reverse().join("/");
-  if (rent && account) {
-    // Fetch all parts, including fees and partial payments. The domain checks grouping
-    // and the outstanding balance. Never present a month from a truncated result.
-    const records = await client.query(`WITH rentals AS (
+  if (bill && account) {
+    const service = bill.clues?.matchService;
+    // Joint bills require every component. A separate service cannot absorb rent,
+    // a loan or card charges. Never present a month from a truncated result.
+    const records = await client.query(`WITH bills AS (
         SELECT collection, id, payload FROM finance_records
         WHERE user_id=$1 AND current_version AND collection='movements'
-          AND payload->>'kind'='expense' AND payload->>'currency'=$2 AND (
+          AND payload->>'kind'='expense' AND payload->>'currency'=$2 AND CASE WHEN $4::boolean THEN
+            payload->>'cardId' IS NULL AND payload->>'loanId' IS NULL AND payload->>'certainty'='confirmed'
+            AND (payload->>'amount')::numeric >= $5::numeric AND (
+              (payload#>>'{housing,joint}'='false' AND payload#>>'{housing,part}' IN ('service','fee')) OR
+              (payload->'housing' IS NULL AND (trim(lower(payload->>'group'))='servicios'
+                OR concat_ws(' ',payload->>'label',payload->>'merchant') ~* $6)))
+          ELSE (
             payload#>>'{housing,joint}'='true' OR (payload->'housing' IS NULL AND
               (payload->>'group' ILIKE '%alquiler%' OR payload->>'group' ILIKE '%vivienda%'
-               OR payload->>'label' ILIKE '%alquiler%')))
+               OR payload->>'label' ILIKE '%alquiler%'))) END
         LIMIT $3
       )
-      SELECT * FROM rentals UNION ALL
+      SELECT * FROM bills UNION ALL
       SELECT collection, id, payload FROM finance_records WHERE user_id=$1 AND current_version
-        AND collection='payments' AND payload->>'movementId' IN (SELECT id::text FROM rentals)
-      LIMIT $3`, [owner, currency, initialRecordLimit + 1]);
+        AND collection='payments' AND payload->>'movementId' IN (SELECT id::text FROM bills)
+      LIMIT $3`, [owner, currency, initialRecordLimit + 1, !!service, bill.amount, servicePattern]);
     if (records.rows.length > initialRecordLimit) {
-      return say(chat, "Hay demasiados registros de alquiler. Reenviá la foto con «Pago alquiler MM/AAAA».");
+      return say(chat, "Hay demasiados registros. Indicá en la foto qué pagaste y el mes, por ejemplo «Pago " +
+        (service ? "luz" : "alquiler") + " MM/AAAA».");
     }
     for (const row of records.rows) {
       const list: { id: string }[] = data[row.collection as "payments" | "movements"];
       list.push({ ...row.payload, id: row.id });
     }
-    const matches = pendingRentPayments(data, { amount: rent.amount, currency, accountId: account.id, at: instant }, randomUUID);
-    if (!matches.length) return say(chat, "Detecté un alquiler por " + currency + " " + shown(rent.amount) +
+    const request = { amount: bill.amount, currency, accountId: account.id, at: instant };
+    const matches = service
+      ? pendingServicePayments(data, request, service, randomUUID).map(({ hint, label, ...rest }) =>
+        ({ ...rest, concept: serviceName(hint, book.rows[0].payment_details ? label : undefined) }))
+      : pendingRentPayments(data, request, randomUUID);
+    if (!matches.length && service) return say(chat, "No pude identificar un único pago por " + currency + " " + shown(bill.amount) +
+      ". Revisá si el servicio está pendiente, tiene importe confirmado y se paga aparte del alquiler. No se guardó nada.");
+    if (!matches.length) return say(chat, "Detecté un alquiler por " + currency + " " + shown(bill.amount) +
       ". No encontré un mes pendiente compatible con importe confirmado. Revisá Alquileres en Salarivo. No se guardó nada.");
     try {
-      const choices = matches.map(({ period, pending, changes }) => ({
-        period, pending: shown(pending), command: parseCommand({ revision, requestId: randomUUID(), changes }),
+      const choices = matches.map(({ pending, changes, ...option }) => ({
+        ...option, pending: shown(pending), command: parseCommand({ revision, requestId: randomUUID(), changes }),
       }));
-      if (choices.length > 1) return choose(rentMenu("Detecté un pago de alquiler.", choices, currency, shown(rent.amount),
-        bank || via, date.split("-").reverse().join("/")), rent);
+      if (choices.length > 1) return choose(periodMenu(service ? "Detecté un pago de servicio." : "Detecté un pago de alquiler.",
+        choices, currency, shown(bill.amount), bank || via, date.split("-").reverse().join("/")), bill);
       const only = choices[0]!;
       const status = only.pending === "0,00" ? "Pago total" : "Pago parcial · quedan " + currency + " " + only.pending;
-      return offer("Alquiler conjunto · " + month(only.period) + "\n" + currency + " " + shown(rent.amount) + " · " + status +
+      return offer(("concept" in only ? only.concept : "Alquiler conjunto") + " · " + month(only.period) + "\n" + currency + " " + shown(bill.amount) + " · " + status +
         "\n" + when + "\n¿Registrás el pago de este mes? No se transfiere dinero.", "payment", only.command);
     } catch (error) {
-      if (error instanceof FinanceError) return say(chat, "No pude preparar el borrador. Revisá el alquiler en Salarivo.");
+      if (error instanceof FinanceError) return say(chat, "No pude preparar el borrador. Revisá el pago en Salarivo.");
       throw error;
     }
   }
@@ -548,7 +566,7 @@ async function receive(client: PoolClient, secret: string, body: unknown, state:
         verify_until=NULL, photo_token=COALESCE($3, photo_token) WHERE user_id=$1`, [owner, phone, token]);
       forgetActivation(state, binding);
       const message = token || link.photo_token
-        ? "Número verificado. Fotos activas. Mandá la foto sola para buscar un pago registrado o elegir el mes de un alquiler pendiente. Para un gasto nuevo, escribí «merienda MP» en la foto. Revisá el total antes de confirmar."
+        ? "Número verificado. Fotos activas. Mandá la foto sola para buscar un pago registrado o elegir el mes de un alquiler o servicio pendiente. Para un gasto nuevo, escribí «merienda MP» en la foto. Revisá el total antes de confirmar."
         : "Número verificado. Ya podés anotar gastos por texto. Para enviar fotos, activalas en Ajustes de Finanzas.";
       return { ...say(event.chat, message), reply_markup: { remove_keyboard: true } };
     }
@@ -562,7 +580,7 @@ async function receive(client: PoolClient, secret: string, body: unknown, state:
   }
   if (event.kind === "message") {
     if (link.photo_token && event.text === "/help") {
-      return say(event.chat, help + "\nEnviá la foto sola para buscar un pago registrado. Si hay varios, elegí uno con los botones y tocá «Adjuntar comprobante». Si detecto un alquiler pendiente, podés elegir el mes y tocar «Registrar pago». «Comprobante de luz» precisa cuál. «Pagué luz MP» registra el pago y adjunta la foto. Revisá el total antes de confirmar.");
+      return say(event.chat, help + "\nEnviá la foto sola para buscar un pago registrado. Si hay varios, elegí uno con los botones y tocá «Adjuntar comprobante». Si detecto un alquiler, luz, gas u otro servicio pendiente, podés elegir el mes y tocar «Registrar pago». «Comprobante de luz» precisa cuál. «Pagué luz MP» registra el pago y adjunta la foto. Revisá el total antes de confirmar.");
     }
     return preview(client, owner, event, binding, drafts, link.verified);
   }

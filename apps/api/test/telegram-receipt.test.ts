@@ -59,6 +59,41 @@ test("a captionless rent draft requires both a payment and a clear housing conce
   assert.equal(parseReceiptTotal(proof + "Concepto: alquiler\nServicio: Gas", true)?.clues?.ambiguous, true);
 });
 
+test("utility transfers match public services or the user's own provider without disclosing the recipient", () => {
+  const proof = "Comprobante de pago de servicios\nImporte pagado: $ 12.345,00\n";
+  for (const [description, label, hint] of [
+    ["Empresa: EDERSA", "Luz", "Luz"],
+    ["Servicio: energía eléctrica", "Luz casa", "Luz"],
+    ["Empresa prestadora\nCamuzzi Gas del Sur", "Gas", "Gas"],
+    ["Empresa: Aguas de prueba", "Agua", "Agua"],
+    ["Servicio: Internet", "Internet", "Internet"],
+    ["Nombre del servicio: Telefonía", "Telefonía", "Telefonía"],
+    ["Concepto: Expensas", "Expensas", "Expensas"],
+    ["Motivo: Tasas municipales", "Municipales", "Municipales"],
+  ] as const) {
+    const receipt = parseReceiptTotal(proof + description, true);
+    assert.equal(receipt?.clues?.matchService?.(label), hint, description);
+    assert.equal(receipt?.clues?.matchService?.("Cochera"), undefined);
+  }
+  const custom = parseReceiptTotal(proof + "Proveedor: Fibra Austral S.R.L.", true);
+  assert.equal(custom?.clues?.matchService?.("Conexión", "Fibra Austral"), "Servicio");
+  assert.equal(custom?.clues?.matchService?.("Conexión", "Fibra"), undefined);
+  assert.equal(custom?.clues?.matchService?.("Fibra Austral"), "Servicio");
+  assert.doesNotMatch(JSON.stringify(custom), /Fibra|Austral|Conexión/);
+});
+
+test("utility recognition refuses invoices, private sender details and conflicting providers", () => {
+  const receipt = (text: string) => parseReceiptTotal(text + "\nTotal $ 1.000,00", true)?.clues;
+  assert.equal(receipt("Factura\nEmpresa: EDERSA")?.matchService, undefined);
+  assert.equal(receipt("Pago realizado\nCliente: Camuzzi")?.matchService?.("Gas"), undefined);
+  assert.equal(receipt("Pago realizado\nEmpresa: EDERSA")?.matchService?.("Luz", "Edenor"), undefined);
+  assert.equal(receipt("Pago realizado\nEmpresa: EDERSA")?.matchService?.("Gas"), undefined);
+  assert.equal(receipt("Pago realizado\nServicio: Agua\nEmpresa: Camuzzi")?.ambiguous, true);
+  assert.equal(receipt("Pago realizado\nEmpresa: Edersa\nEmpresa: Edesur")?.ambiguous, true);
+  assert.equal(receipt("Pago realizado\nCuenta destino: Agua\nPara: Ejemplo")?.matchService?.("Agua"), undefined);
+  assert.equal(receipt("Pago realizado\nEmpresa: Comerciante de gas")?.matchService?.("Gas"), undefined);
+});
+
 test("USD requires clear currency without conflicts or name leakage", () => {
   for (const value of ["USD 1,277.31", "U$S 1.277,31", "US$1277.31", "1.277,31 dólares", "$ 1277,31 USD"]) {
     const text = "Comercio de prueba\nCliente ficticio\nTOTAL " + value;

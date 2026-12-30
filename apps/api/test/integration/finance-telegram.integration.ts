@@ -775,6 +775,15 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
           for (const button of buttons) assert.ok(Buffer.byteLength(button.callback_data) <= 64);
           return buttons.filter(button => button.callback_data.startsWith(action + ":")).map(b => b.callback_data);
         }
+        const cycle = (month: string) => month.split("-").reverse().join("/");
+        function chooseMonth(page: Outgoing, period: string, amount: RegExp, source?: RegExp) {
+          const option = page.reply_markup?.inline_keyboard.flat().find(b =>
+            b.callback_data.startsWith("pick:") && b.text.includes(cycle(period)));
+          assert.ok(option);
+          assert.match(option.text, amount);
+          if (source) assert.match(option.text, source);
+          return option.callback_data;
+        }
         const messageId = () => 100 + telegram.sent.length;
         async function press(data: string, edited = true) {
           const response = await webhook(callback(update++, data, chatId, messageId(), edited));
@@ -966,7 +975,6 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
         await receipts.test("a bare rent transfer lets the owner choose one pending month and attaches one proof", async () => {
           await connectPhotos();
           const today = buenosAiresDate(), current = today.slice(0, 7), next = addMonths(current, 1);
-          const cycle = (month: string) => month.split("-").reverse().join("/");
           const leaseId = randomUUID();
           function bill(period: string, fees: string) {
             const rent = { id: randomUUID(), label: "Alquiler", amount: "300.00", period, currency: "USD",
@@ -982,22 +990,14 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
           const transfer = "Santander\nComprobante de transferencia\nImporte debitado USD 320,00\n" +
             "Concepto transferencia Alquileres\nFecha de ejecución " + today.split("-").reverse().join("/");
           const initial = await proofCount(), before = await owner.book(), reads = telegram.reader.reads;
-          function choose(page: Outgoing, period: string) {
-            const option = page.reply_markup?.inline_keyboard.flat().find(b =>
-              b.callback_data.startsWith("pick:") && b.text.includes(cycle(period)));
-            assert.ok(option);
-            assert.match(option.text, /US\$320\b/);
-            assert.match(option.text, /Santander/);
-            return option.callback_data;
-          }
           const menu = await readPhoto(transfer);
           assert.equal(buttonsFor(menu, "pick").length, 2);
           assert.equal(buttonsFor(menu, "save").length, 0);
-          const partial = await press(choose(menu, current), false);
+          const partial = await press(chooseMonth(menu, current, /US\$320\b/, /Santander/), false);
           assert.match(partial.text, /Pago parcial.*USD 30,00/);
           const discarded = confirmation(partial, /registrar pago/i);
           const again = await press(buttonsFor(partial, "back")[0]!);
-          const selected = await press(choose(again, next));
+          const selected = await press(chooseMonth(again, next, /US\$320\b/, /Santander/));
           assert.ok(selected.text.includes(cycle(next)));
           assert.match(selected.text, /Pago total/);
           assert.equal((await webhook(callback(update++, discarded.save, chatId, messageId(), true))).json().method, "answerCallbackQuery");
@@ -1021,6 +1021,65 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
           const only = await readPhoto(transfer.replace("320,00", "310,00"));
           assert.ok(only.text.includes(cycle(current)));
           await webhook(callback(update++, confirmation(only, /registrar pago/i).cancel));
+          assert.deepEqual(await owner.book(), after);
+          assert.equal(await proofCount(), initial! + 1);
+          assert.equal((await setup({ action: "disconnect" })).statusCode, 200);
+        });
+
+        await receipts.test("a bare service receipt selects a standalone bill by provider and month before saving", async () => {
+          await connectPhotos();
+          assert.equal((await owner.status()).paymentDetails, false);
+          const leaseId = randomUUID(), current = buenosAiresDate().slice(0, 7), next = addMonths(current, 1);
+          const service = (label: string, period: string, provider?: string, joint = false) => ({
+            id: randomUUID(), label, period, kind: "expense", currency: "ARS", amount: "105.00", certainty: "confirmed",
+            housing: { leaseId, part: "service", joint, provider },
+          });
+          const target = service("Luz departamento", next);
+          // All amounts are identical. The third electricity bill is settled together with rent.
+          await change({
+            leases: [{ id: leaseId, label: "Casa QA", currency: "ARS", currentAmount: "350.00",
+              basePeriod: current, status: "active", estimated: false, index: "manual" }],
+            movements: [service("Luz", current), target, service("Luz", addMonths(next, 1), "EDERSA", true),
+              service("Gas", current), service("Detalle privado", next, "Fibra Austral")],
+          });
+          const before = await owner.book(), initial = await proofCount();
+          assert.equal(before.settings[0]?.expenseAccountId, accountId);
+          const paid = (company: string) => "Comprobante de pago\nTotal $ 105,00\nEmpresa: " + company;
+          const electricity = paid("EDERSA");
+          for (const unsafe of [electricity.replace("Comprobante de pago", "Factura"), paid("Proveedor desconocido")]) {
+            assert.equal((await readPhoto(unsafe)).reply_markup, undefined);
+          }
+          for (const [provider, kind, period] of [["Camuzzi Gas del Sur", /\bGas\b/i, current],
+            ["Fibra Austral", /\bServicio\b/i, next]] as const) {
+            const draft = await readPhoto(paid(provider));
+            assert.match(draft.text, kind);
+            assert.ok(draft.text.includes(cycle(period)));
+            await webhook(callback(update++, confirmation(draft, /registrar pago/i).cancel));
+          }
+          const reads = telegram.reader.reads;
+          const menu = await readPhoto(electricity);
+          assert.match(menu.text, /\bLuz\b/i);
+          assert.equal(buttonsFor(menu, "pick").length, 2);
+          assert.equal(buttonsFor(menu, "save").length, 0);
+          const first = await press(chooseMonth(menu, current, /\$105\b/), false);
+          const again = await press(buttonsFor(first, "back")[0]!);
+          const selected = await press(chooseMonth(again, next, /\$105\b/));
+          assert.match(selected.text, /\bLuz\b/i);
+          assert.ok(selected.text.includes(cycle(next)));
+          assert.deepEqual(await owner.book(), before);
+          assert.equal(await proofCount(), initial);
+          await confirmPhoto(confirmation(selected, /registrar pago/i).save, true, messageId());
+          assert.equal(telegram.reader.reads, reads + 1);
+          const after = await owner.book();
+          assert.equal(after.revision, before.revision + 1);
+          assert.deepEqual(after.movements, before.movements);
+          assert.equal(after.payments.length, before.payments.length + 1);
+          const payment = after.payments.find(p => p.movementId === target.id);
+          assert.ok(payment && !payment.rent && payment.accountId === accountId && payment.amount === "105.00");
+          await checkProof(target.id, payment.id);
+          const duplicate = await readPhoto(electricity);
+          assert.equal(duplicate.reply_markup, undefined);
+          assert.match(duplicate.text, /ya tiene un comprobante/);
           assert.deepEqual(await owner.book(), after);
           assert.equal(await proofCount(), initial! + 1);
           assert.equal((await setup({ action: "disconnect" })).statusCode, 200);

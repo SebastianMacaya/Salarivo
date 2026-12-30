@@ -47,3 +47,72 @@ test('alquileres, meses y servicios independientes no se mezclan al filtrar',()=
   assert.equal(current.estimated,true);
   assert.equal(history.length,2);
 });
+
+function paidRent() {
+  const data=emptyFinance();
+  const base:Movement={id:'rent',kind:'expense',period:'2024-02',amount:'210.25',certainty:'confirmed',currency:'ARS',
+    label:'Alquiler',housing:{leaseId:lease.id,part:'rent',joint:true}};
+  data.movements.push(base,{...base,id:'fee',label:'Expensas',amount:'15.00',housing:{leaseId:lease.id,part:'fee',joint:true}},
+    {...base,id:'gas',label:'Gas',amount:'12.20',due:'2024-02-20',housing:{leaseId:lease.id,part:'service',joint:false}});
+  data.accounts.push({id:'bank',currency:'ARS',label:'Banco de prueba'});
+  const payment={at:'2024-02-03T15:03:00.000Z',accountId:'bank',groupId:'group',rent:true};
+  data.payments.push({...payment,id:'p1',movementId:'rent',amount:base.amount!},
+    {...payment,id:'p2',movementId:'fee',amount:'15.00'});
+  function book(){
+    const summary=financeSummary(data,base.period,{asOf:at});
+    return housingBook({summary,data,period:base.period},lease);
+  }
+  return {data,book};
+}
+
+test('el alquiler pagado conserva su estado, importe y fecha aunque falte pagar gas',()=>{
+  const {data,book}=paidRent();
+  const {current,history}=book();
+  assert.equal(current.total,'237.45');
+  assert.equal(current.paid,'225.25');
+  assert.equal(current.pending,'12.20');
+  assert.equal(current.settlement.status,'Alquiler pagado');
+  assert.equal(current.settlement.total,'225.25');
+  assert.equal(current.settlement.pending,'0.00');
+  assert.equal(current.settlement.due,undefined);
+  assert.deepEqual(current.settlement.separate.map(s=>[s.label,s.remaining,s.estimated,s.due]),[['Gas','12.20',false,'2024-02-20']]);
+  assert.deepEqual(history[0].settlement,current.settlement);
+  data.payments.push({id:'p3',movementId:'gas',amount:'2.01',at,accountId:'bank'});
+  const partialGas=book().current.settlement;
+  assert.equal(partialGas.lastPayment,data.payments[0].at);
+  assert.equal(partialGas.status,'Alquiler pagado');
+  assert.equal(partialGas.separate[0].remaining,'10.19');
+  data.payments[2].amount='12.20';
+  assert.deepEqual(book().current.settlement.separate,[]);
+});
+
+test('solo un saldo de la liquidación conjunta indica pago parcial de alquiler',()=>{
+  const {data,book}=paidRent();
+  data.payments[1].amount='14.99';
+  const {current}=book();
+  assert.equal(current.settlement.status,'Pago parcial de alquiler');
+  assert.equal(current.settlement.paid,'225.24');
+  assert.equal(current.settlement.pending,'0.01');
+  assert.equal(current.pending,'12.21');
+  data.payments.forEach(p=>{p.reversed=true;});
+  data.movements[2].housing!.settledExternally=true;
+  assert.equal(book().current.settlement.status,'Alquiler pendiente');
+  assert.deepEqual(book().current.settlement.separate,[]);
+});
+
+test('los servicios estimados se distinguen de los pendientes y no crean liquidaciones',()=>{
+  const {data,book}=paidRent();
+  const gas=data.movements[2];
+  data.movements.push({...gas,id:'light',label:'Luz',certainty:'estimated',amount:'5.00'},
+    {...gas,id:'cancelled',label:'Agua',cancelled:true});
+  const {current}=book();
+  assert.equal(current.estimated,true);
+  assert.equal(current.total,'242.45');
+  assert.equal(current.settlement.status,'Alquiler pagado');
+  assert.deepEqual(current.settlement.separate.map(s=>[s.label,s.remaining,s.estimated]),
+    [['Gas','12.20',false],['Luz','5.00',true]]);
+  data.movements=[gas];
+  data.payments=[];
+  assert.equal(book().current.settlement.status,'Sin liquidación');
+  assert.equal(book().current.settlement.separate[0].label,'Gas');
+});

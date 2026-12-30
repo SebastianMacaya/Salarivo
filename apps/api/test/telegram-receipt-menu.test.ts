@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { advanceMenu, receiptMenu, renderMenu, rentMenu, type PaymentDisplay } from "../src/telegram-receipt-menu.ts";
+import { advanceMenu, periodMenu, receiptMenu, renderMenu, serviceName, type PaymentDisplay } from "../src/telegram-receipt-menu.ts";
 
 const payment = { id: "payment", movementId: "bill", accountId: "source", amount: "24000.00", at: "2026-03-14T01:35:00.000Z" };
 const names = { id: payment.id, account: "Mercado Pago", institution: "mercado-pago", type: "wallet", concept: "Luz" };
@@ -65,7 +65,7 @@ function rentChoice(period: string, pending = "0,00") {
 
 test("a pending rent choice keeps just one month's joint debit and explicitly asks before registration", () => {
   const choices = [rentChoice("2026-12"), rentChoice("2027-01", "3.450,25")];
-  const menu = rentMenu("Alquiler", choices, "ARS", "24.000,00", "Santander", "28/12/2026");
+  const menu = periodMenu("Alquiler", choices, "ARS", "24.000,00", "Santander", "28/12/2026");
   const list = renderMenu(menu, nonce);
   assert.deepEqual(list.reply_markup.inline_keyboard.map(row => row[0]!.text),
     ["12/2026 · $24.000 · Santander", "01/2027 · $24.000 · Santander", "Cancelar"]);
@@ -91,7 +91,7 @@ test("a pending rent choice keeps just one month's joint debit and explicitly as
 
 test("month navigation preserves the indexed choice, currency, cents and full account in the review", () => {
   const choices = Array.from({ length: 6 }, (_, i) => rentChoice("2027-0" + (i + 1)));
-  const menu = rentMenu("Alquiler", choices, "USD", "24.000,00", "Cuenta predeterminada", "15/06/2027");
+  const menu = periodMenu("Alquiler", choices, "USD", "24.000,00", "Cuenta predeterminada", "15/06/2027");
   assert.equal(advanceMenu(menu, 5), undefined);
   assert.doesNotMatch(renderMenu(menu, nonce).text, /Junio/);
   const next = advanceMenu(menu, "next")!;
@@ -105,4 +105,39 @@ test("month navigation preserves the indexed choice, currency, cents and full ac
   const review = renderMenu(choice, nonce);
   assert.match(review.text, /USD 24\.000,00 · Cuenta predeterminada/);
   assert.match(review.text, /06\/2027\nPago total/);
+});
+
+test("service names use only approved labels or public hints and never echo unknown receipt text", () => {
+  for (const hint of ["Luz", "Gas", "Agua", "Internet", "Telefonía", "Cable", "Seguro", "Municipales", "Expensas", "Servicio"]) {
+    assert.equal(serviceName(hint), hint);
+    for (const label of ["Alias privado", "Banco １２３４", "Otro\nservicio", "https://ejemplo.test", "DNI 12"]) {
+      assert.equal(serviceName(hint, label), hint);
+    }
+  }
+  assert.equal(serviceName("Texto del comprobante"), "Servicio");
+  assert.equal(serviceName("Servicio", "Jardín · Patio 04/2027"), "Jardín Patio");
+  assert.equal(serviceName("Gas", "Gas del local"), "Gas del local");
+  assert.equal(serviceName("Servicio", "ñ".repeat(70)), "ñ".repeat(63) + "…");
+});
+
+test("a service list and its review identify the chosen service and keep the command private", () => {
+  const choices = ["2027-03", "2027-04"].map((period, i) => ({
+    period, pending: "0,00", concept: i ? serviceName("Servicio", "Jardín Patio") : serviceName("Luz"),
+    command: { requestId: "private-" + period, revision: 2, changes: { payments: [
+      { ...payment, id: "payment-" + period, movementId: "bill-" + period },
+    ] } },
+  }));
+  const menu = periodMenu("Detecté un pago.", choices, "ARS", "24.000,00", "Santander", "17/04/2027");
+  const list = renderMenu(menu, nonce);
+  assert.match(list.text, /Marzo de 2027 · Luz · Pago total/);
+  assert.match(list.text, /Abril de 2027 · Jardín Patio · Pago total/);
+  assert.equal(list.reply_markup.inline_keyboard[1]![0]!.text, "04/2027 · $24.000 · Santander");
+  const selected = advanceMenu(menu, 1)!;
+  const review = renderMenu(selected, nonce);
+  assert.match(review.text, /Jardín Patio · 04\/2027\nPago total/);
+  assert.doesNotMatch(review.text, /Luz/);
+  assert.equal(review.reply_markup.inline_keyboard[0]![0]!.text, "Registrar pago");
+  assert.doesNotMatch(JSON.stringify([list, review]), /alquiler|private-|payment-|bill-|source|accountId|changes|revision/i);
+  assert.deepEqual(selected.options[selected.selected!]!.command, choices[1]!.command);
+  assert.deepEqual(advanceMenu(selected, "back"), menu);
 });

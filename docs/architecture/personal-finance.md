@@ -14,6 +14,10 @@ Para una foto sin pie, el OCR local compara indicios de destinatario o servicio 
 
 Cuando no se identifica un pago existente y el comprobante sin pie acredita un pago con concepto de alquiler, la API consulta las liquidaciones del titular en esa moneda y sus pagos, con un límite de registros. El motor evalúa las agrupaciones de todos los períodos y propone meses con una sola liquidación compatible. La fecha de ejecución se distingue del período elegido. El mismo selector conserva los repartos en el servidor y entrega al proceso de confirmación únicamente el del mes elegido. **Registrar pago** guarda ese pago conjunto y su único adjunto en la misma transacción.
 
+Para los servicios independientes, el lector compara el proveedor, el comercio o el nombre con los registrados por el titular. Solo un comprobante con evidencia de pago puede proponer un débito. Se reutilizan la búsqueda de pagos vigentes, el selector de períodos y el control de revisión del libro. Se excluyen cargos conjuntos, facturas saldadas al proveedor y meses ambiguos. Se conserva el movimiento original y se agrega un pago con su comprobante.
+
+La vista de vivienda calcula por separado el estado de la liquidación, los importes restantes de conceptos independientes y el costo integral del mes. Mi vivienda, Resumen e Historial comparten ese cálculo. El estado del alquiler solo depende del alquiler y sus cargos conjuntos. Las estimaciones de servicios se identifican aparte de los saldos confirmados.
+
 El selector muestra concepto, importe y cuenta. Por defecto usa una pista del comprobante y el tipo de cuenta. Solo si el titular habilita `paymentDetails` en la web se incluyen las etiquetas filtradas del movimiento y de la cuenta del pago. La consulta comprueba titular y versión vigente en las tres colecciones. Desactivar los nombres invalida los selectores abiertos. Los botones mantienen el importe exacto y abrevian los nombres. La fecha y hora permanecen en el detalle. El texto del OCR, los saldos y los identificadores de los registros quedan fuera de los mensajes.
 
 ## Flujo y límites de acceso

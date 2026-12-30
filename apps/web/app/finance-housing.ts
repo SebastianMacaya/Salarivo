@@ -7,7 +7,7 @@ import type { Item, Workspace } from './finance-controls';
 export type HousingMonth = {
   period:string; items:Item[]; rent:string|null; fees:string|null; services:string|null; total:string|null;
   income:string|null; incomePeriod?:string; estimated:boolean; paid:string; reserved:string; pending:string|null;
-  associated:string|null; missing:boolean; lastPayment?:string;
+  associated:string|null; missing:boolean; settlement:ReturnType<typeof housingSettlement>;
 };
 export const incomeLabels = {
   salary:'Último sueldo acreditado', receipt:'Último recibo confirmado', three:'Promedio de 3 meses',
@@ -18,6 +18,30 @@ export const housingParts = {rent:'Alquiler',fee:'Expensas',service:'Servicio',o
 
 export const sumMoney = (values:(string|null)[]) => values.some(v=>v===null) ? null :
   decimal(values.reduce((n,v)=>n+cents(v!),0n));
+
+// The housing cost includes independently billed services. Only the rent and
+// its joint charges determine whether the monthly settlement was paid.
+function housingSettlement(items:Item[],times:Map<string,string>) {
+  const active = items.filter(m=>!m.excluded && !m.historical);
+  const joint = (m:Item)=>m.housing!.joint || m.housing!.part==='rent';
+  const rows = active.filter(joint);
+  const open = rows.filter(m=>m.status==='pending' || m.status==='partial');
+  const paid = sumMoney(rows.map(m=>m.paid))!;
+  const estimated = open.some(m=>m.certainty!=='confirmed' || m.amount===null);
+  const status = !rows.length ? 'Sin liquidación' : !open.length ? 'Alquiler pagado' :
+    estimated ? 'Alquiler por confirmar' : paid!=='0.00' ? 'Pago parcial de alquiler' : 'Alquiler pendiente';
+  const separate = active.filter(m=>!joint(m) && (m.status==='pending' || m.status==='partial')).map(m=>({
+    id:m.id, label:m.label, remaining:m.amount===null ? null : m.remaining,
+    estimated:m.certainty!=='confirmed', due:m.due, included:m.housing!.include!==false,
+  }));
+  return {
+    status, paid, separate, total:rows.length ? sumMoney(rows.map(m=>m.amount)) : null,
+    pending:estimated ? null : sumMoney(open.map(m=>m.remaining)),
+    due:open.flatMap(m=>m.due && m.certainty==='confirmed' ? [m.due] : []).sort()[0],
+    lastPayment:rows.map(m=>times.get(m.id)).filter((s):s is string=>!!s).sort().at(-1),
+  };
+}
+
 export const changeIn = (value:string|null, prior:string|null) => value && prior ?
   ratio(decimal(cents(value)-cents(prior)),prior) : null;
 export function housingMetrics(amount:string|null, income:string|null, target?:string) {
@@ -101,7 +125,7 @@ export function housingBook({summary,data,period}:Pick<Workspace,'summary'|'data
       estimated:included.some(m=>m.certainty!=='confirmed'),missing:total===null,
       paid:sumMoney(items.map(m=>m.paid))!, reserved:sumMoney(items.map(m=>m.reservedRemaining))!,
       pending:items.length ? sumMoney(items.map(m=>m.amount===null?null:m.remaining)) : null,
-      lastPayment:items.map(m=>times.get(m.id)).filter((s):s is string=>!!s).sort().at(-1),
+      settlement:housingSettlement(items,times),
     };
   }
   const history = [...months.keys()].sort().map(p=>build(p,true));

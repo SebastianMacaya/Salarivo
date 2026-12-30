@@ -95,15 +95,26 @@ function receiptMoney(line: string): Receipt | null {
 const total = /^(?:TOTAL(?: A PAGAR| PAGADO| DE LA COMPRA| FINAL)?|(?:IMPORTE|MONTO)(?: TOTAL| PAGADO| TRANSFERIDO)?|PAGASTE|TRANSFERISTE)(?=$|[ $:])\s*:?\s*/;
 const debited = /^IMPORTE DEBITADO(?=$|[ $:])\s*:?\s*/;
 const currencyPrefix = /^(?:\$|US\$|U\$S|USD\b|ARS\b|AR\$)/;
-const paid = /^(?:PAGO (?:APROBADO|REALIZADO|EXITOSO)|COMPROBANTE DE (?:PAGO|TRANSFERENCIA)|TRANSFERENCIA (?:REALIZADA(?: CON EXITO)?|EXITOSA)|YA PAGASTE)$/;
+const paid = /^(?:PAGO(?: DE SERVICIOS?)? (?:APROBADO|REALIZADO|EXITOSO)|COMPROBANTE DE (?:PAGO(?: DE (?:SERVICIOS?|FACTURAS?))?|TRANSFERENCIA)|TRANSFERENCIA (?:REALIZADA(?: CON EXITO)?|EXITOSA)|YA PAGASTE)$/;
 
 const months = "ENERO FEBRERO MARZO ABRIL MAYO JUNIO JULIO AGOSTO SEPTIEMBRE OCTUBRE NOVIEMBRE DICIEMBRE".split(" ");
 const paymentDate = /^(?:(?:FECHA(?: Y HORA)?(?: DE(?: LA|L)? (?:PAGO|TRANSFERENCIA|OPERACION|EJECUCION))?|LUNES|MARTES|MIERCOLES|JUEVES|VIERNES|SABADO|DOMINGO)[:, ]+)?(\d{1,2})(?:[./-](\d{1,2})[./-]| DE ([A-Z]+) DE )(\d{4})\b/;
-const services = new Map(Object.entries({
-  LUZ: "Luz", ELECTRICIDAD: "Luz", ELECTRICA: "Luz", GAS: "Gas", AGUA: "Agua", INTERNET: "Internet",
-  TELEFONIA: "Telefonía", ALQUILER: "Alquiler", ALQUILERES: "Alquiler", EXPENSAS: "Expensas", PRESTAMO: "Préstamo",
+const providers = new Map(Object.entries({
+  EDERSA: "Luz", EDENOR: "Luz", EDESUR: "Luz", CAMUZZI: "Gas", METROGAS: "Gas", AYSA: "Agua",
 }));
-const payee = /^(?:PARA|DESTINATARIO|BENEFICIARIO|DESTINO|COMERCIO|EMPRESA|PROVEEDOR|PAGASTE A|TRANSFERISTE A|CONCEPTO(?: DE)?(?: TRANSFERENCIA)?|SERVICIO|MOTIVO)(?:$|[: ]+)/;
+const utilities = new Map([...providers, ...Object.entries({
+  LUZ: "Luz", ELECTRICIDAD: "Luz", ELECTRICA: "Luz", GAS: "Gas", AGUA: "Agua", AGUAS: "Agua",
+  INTERNET: "Internet", TELEFONIA: "Telefonía", CELULAR: "Telefonía", EXPENSAS: "Expensas",
+  CABLE: "Cable", MUNICIPALES: "Municipales", MUNICIPALIDAD: "Municipales", SEGURO: "Seguro", SEGUROS: "Seguro",
+})]);
+// PostgreSQL prefilter for expenses outside a lease. Only fixed catalog keys
+// may enter this expression. OCR and private service names never enter SQL.
+export const servicePattern = "\\m(" + [...utilities.keys()].join("|").replace("TELEFONIA", "TELEFON[IÍ]A")
+  .replace("ELECTRICA", "EL[EÉ]CTRICA") + ")\\M";
+const services = new Map([...utilities, ...Object.entries({
+  ALQUILER: "Alquiler", ALQUILERES: "Alquiler", PRESTAMO: "Préstamo",
+})]);
+const payee = /^(?:PARA|DESTINATARIO|BENEFICIARIO|DESTINO|COMERCIO|EMPRESA(?: PRESTADORA)?|PROVEEDOR|ENTE|PAGASTE A|TRANSFERISTE A|CONCEPTO(?: DE)?(?: TRANSFERENCIA)?|(?:NOMBRE DEL )?SERVICIO|MOTIVO)(?:$|[: ]+)/;
 const ignore = /\b(?:DEL|LOS|LAS|POR|CON|PAGO|PAGOS|COMPRA|GASTO|CUOTA|TARJETA|TICKET|FACTURA|NRO|BANCO|CREDITO|DEBITO|MONTO|IMPORTE|TOTAL|MERCADO ?PAGO|COMPROBANTE|SERVICIOS?|EFECTIVO|PAGADO|PAGASTE|TRANSFERENCIA|SRL|SAS|ARS|USD)\b/g;
 function nameWords(value: string) {
   return value.normalize("NFKD").replace(/\p{M}/gu, "").toUpperCase().replace(/[^A-Z]+/g, " ")
@@ -127,7 +138,7 @@ function receiptClues(lines: string[]) {
       continue;
     }
     if (paid.test(line) || /\b(?:TRANSFERENCIA|TRANSFERISTE|PAGASTE|PAGADO)\b/.test(line)) paymentDocument = true;
-    if (paid.test(line) || debited.test(line) || /^(?:PAGASTE|TRANSFERISTE)\b/.test(line)) paymentEvidence = true;
+    if (paid.test(line) || debited.test(line) || /^(?:PAGASTE|TRANSFERISTE|(?:TOTAL|IMPORTE|MONTO) PAGADO)\b/.test(line)) paymentEvidence = true;
     if (/^(?:DE|DESDE|ORIGEN|REMITENTE|CLIENTE|TITULAR|PAGADOR|PAGASTE CON|CON|MEDIO DE PAGO|FORMA DE PAGO|TARJETA|VISA|MASTERCARD|CUENTA)\b/.test(line)) sender = true;
     if (i > 60) continue;
     const prefix = payee.exec(line);
@@ -142,10 +153,29 @@ function receiptClues(lines: string[]) {
   }
   const names = (recipients.length ? recipients : headings).map(nameWords);
   const tags = new Set(names.flatMap(words => words.flatMap(w => services.get(w) ?? labels.get(w) ?? [])));
+  const issuers = new Set(names.flat().filter(w => providers.has(w)));
+  const service = names.flat().map(w => utilities.get(w)).find(Boolean);
+  // Private service names and providers stay local. Without a public utility clue
+  // require a whole recipient name, never an amount or a sender/header alone.
+  function matchService(label: string, provider?: string, merchant?: string) {
+    const fields = [label, provider, merchant].flatMap(v => v ? [nameWords(v)] : []);
+    const tokens = fields.flat();
+    if (issuers.size && tokens.some(w => providers.has(w) && !issuers.has(w))) return;
+    const kinds = new Set(tokens.flatMap(w => utilities.get(w) ?? []));
+    if (kinds.size > 1 || (service && kinds.size && !kinds.has(service))) return;
+    const exact = recipients.length && fields.some(words => words.length &&
+      names.some(name => words.length === name.length && words.every((word, i) => word === name[i])));
+    if (exact) return service ?? kinds.values().next().value ?? "Servicio";
+    if (service && kinds.has(service) && names.some(words =>
+      words.some(w => providers.has(w)) || utilities.get(words[0]!) === service ||
+      (words[0] === "ENERGIA" && words[1] === "ELECTRICA") ||
+      (words[0] === "TASAS" && words[1] === "MUNICIPALES"))) return service;
+  }
   const date = dates.values().next().value;
   return {
-    ...(date && { date }), ambiguous: ambiguous || dates.size > 1 || tags.size > 1, paymentDocument,
+    ...(date && { date }), ambiguous: ambiguous || dates.size > 1 || tags.size > 1 || issuers.size > 1, paymentDocument,
     rent: rentConcept && paymentEvidence,
+    ...(paymentEvidence && !rentConcept && (service || recipients.length) && { matchService }),
     match(value: string) {
       const words = nameWords(value);
       if (!words.length) return;

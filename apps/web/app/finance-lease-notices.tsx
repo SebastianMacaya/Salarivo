@@ -7,8 +7,15 @@ import type { LeaseProps } from './finance-lease-forms';
 import styles from './finance.module.css';
 import ui from './finance-lease.module.css';
 
-export function housingStatus(month:HousingMonth) {
-  return !month.items.length ? 'Sin liquidación' : month.pending==='0.00'?'Pagado':month.paid!=='0.00'?'Pago parcial':'Pendiente de pago';
+export function SeparateBills({month,currency}:{month:HousingMonth;currency:Lease['currency']}) {
+  return month.settlement.separate.map(item=><small className={ui.row} key={item.id}>
+    <span><strong><SensitiveValue value={item.label}/>{!item.estimated && item.remaining!==null && ' pendiente'}</strong>
+      {item.remaining===null ? ' · Importe por confirmar' : <>
+        {item.estimated && ' · Estimado'} · <MoneyValue value={item.remaining} currency={currency}/>
+      </>}
+      {!item.estimated && item.due && ' · Vencimiento '+dateLabel(item.due)}
+      {!item.included && ' · Fuera del costo mensual'}</span>
+  </small>);
 }
 
 function salaryTarget(workspace:Workspace,lease:Lease,history:HousingMonth[]) {
@@ -35,8 +42,9 @@ export function housingNotices(workspace:Workspace,lease:Lease,month:HousingMont
     if (r.event==='deposit' && lease.deposit?.status!=='returned' && near(lease.deposit?.due,r.days))
       list.add('Revisar devolución del depósito · '+dateLabel(lease.deposit!.due!));
     for (const m of month.items) {
-      if (!near(m.due,r.days) || m.status==='paid') continue;
-      if (r.event==='invoice' && m.certainty!=='confirmed') list.add('Pedí la liquidación de este mes.');
+      if (!near(m.due,r.days) || m.status==='paid' || m.excluded) continue;
+      if (r.event==='invoice' && m.certainty!=='confirmed') list.add(m.housing!.joint || m.housing!.part==='rent'
+        ? 'Pedí la liquidación de este mes.' : 'Revisá la factura de '+m.label+'.');
       if (r.event==='rent'&&m.housing!.part==='rent' || r.event==='fees'&&m.housing!.part==='fee' ||
         r.event==='service'&&m.housing!.part==='service') list.add(m.label+' · '+dateLabel(m.due!));
     }
@@ -75,10 +83,12 @@ export function HousingHighlight({workspace,currency}:{workspace:Workspace;curre
   const target = salaryTarget(workspace,lease,history);
   const alerts = housingNotices(workspace,lease,current);
   return <section aria-label="Mi vivienda" className="panel">
-    <div className={styles.line}><h2>Vivienda</h2><span className={styles.badge}>{housingStatus(current)}</span></div>
+    <div className={styles.line}><h2>Vivienda</h2><span className={styles.badge}>{current.settlement.status}</span></div>
     <div className={styles.line}><SensitiveValue value={lease.label}/><strong>
       {current.total===null?'Por completar':<MoneyValue value={current.total} currency={currency}/>}</strong></div>
-    <small>{current.estimated&&'Estimado · '}{share&&<><PercentageValue value={share}/> del ingreso de referencia</>}</small>
+    <small>{current.estimated?'Costo mensual estimado':'Costo mensual'}{share&&<> · <PercentageValue value={share}/> del ingreso de referencia</>}</small>
+    {current.settlement.paid!=='0.00' && <small>Pagado por alquiler · <MoneyValue value={current.settlement.paid} currency={currency}/></small>}
+    <SeparateBills month={current} currency={currency}/>
     <small>Próximo aumento · {next.date?dateLabel(next.date):'Fecha por confirmar'}
       {next.difference&&<> · Variación <MoneyValue value={next.difference} currency={currency}/></>}</small>
     {target && <button className="text-button" onClick={()=>workspace.navigate('leases',{leaseId:lease.id,reserveLease:true},target)}>
