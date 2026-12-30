@@ -4,7 +4,7 @@ import { confirmTicketAmount, payroll, ticketPage, type TicketPage } from "./tel
 
 export const telegramPhotoLimits = { bytes: 4 * 1024 * 1024, pixels: 12_000_000, side: 8192 } as const;
 const maxText = 48 * 1024;
-type Receipt = { amount: string; currency: "ARS" | "USD"; label?: string; clues?: ReturnType<typeof receiptClues> };
+type Receipt = { amount: string; currency: "ARS" | "USD"; label?: string; origin?: "santander"; clues?: ReturnType<typeof receiptClues> };
 
 // Baseline or progressive 8-bit JPEG only. Bound the frame before allocating pixels.
 // djpeg subsequently validates the stream and strips all metadata.
@@ -93,15 +93,17 @@ function receiptMoney(line: string): Receipt | null {
 }
 
 const total = /^(?:TOTAL(?: A PAGAR| PAGADO| DE LA COMPRA| FINAL)?|(?:IMPORTE|MONTO)(?: TOTAL| PAGADO| TRANSFERIDO)?|PAGASTE|TRANSFERISTE)(?=$|[ $:])\s*:?\s*/;
+const debited = /^IMPORTE DEBITADO(?=$|[ $:])\s*:?\s*/;
+const currencyPrefix = /^(?:\$|US\$|U\$S|USD\b|ARS\b|AR\$)/;
 const paid = /^(?:PAGO (?:APROBADO|REALIZADO|EXITOSO)|COMPROBANTE DE (?:PAGO|TRANSFERENCIA)|TRANSFERENCIA (?:REALIZADA(?: CON EXITO)?|EXITOSA)|YA PAGASTE)$/;
 
 const months = "ENERO FEBRERO MARZO ABRIL MAYO JUNIO JULIO AGOSTO SEPTIEMBRE OCTUBRE NOVIEMBRE DICIEMBRE".split(" ");
-const paymentDate = /^(?:(?:FECHA(?: Y HORA)?(?: DE(?: LA|L)? (?:PAGO|TRANSFERENCIA|OPERACION))?|LUNES|MARTES|MIERCOLES|JUEVES|VIERNES|SABADO|DOMINGO)[:, ]+)?(\d{1,2})(?:[./-](\d{1,2})[./-]| DE ([A-Z]+) DE )(\d{4})\b/;
+const paymentDate = /^(?:(?:FECHA(?: Y HORA)?(?: DE(?: LA|L)? (?:PAGO|TRANSFERENCIA|OPERACION|EJECUCION))?|LUNES|MARTES|MIERCOLES|JUEVES|VIERNES|SABADO|DOMINGO)[:, ]+)?(\d{1,2})(?:[./-](\d{1,2})[./-]| DE ([A-Z]+) DE )(\d{4})\b/;
 const services = new Map(Object.entries({
   LUZ: "Luz", ELECTRICIDAD: "Luz", ELECTRICA: "Luz", GAS: "Gas", AGUA: "Agua", INTERNET: "Internet",
-  TELEFONIA: "Telefonía", ALQUILER: "Alquiler", EXPENSAS: "Expensas", PRESTAMO: "Préstamo",
+  TELEFONIA: "Telefonía", ALQUILER: "Alquiler", ALQUILERES: "Alquiler", EXPENSAS: "Expensas", PRESTAMO: "Préstamo",
 }));
-const payee = /^(?:PARA|DESTINATARIO|BENEFICIARIO|DESTINO|COMERCIO|EMPRESA|PROVEEDOR|PAGASTE A|TRANSFERISTE A|CONCEPTO|SERVICIO|MOTIVO)(?:$|[: ]+)/;
+const payee = /^(?:PARA|DESTINATARIO|BENEFICIARIO|DESTINO|COMERCIO|EMPRESA|PROVEEDOR|PAGASTE A|TRANSFERISTE A|CONCEPTO(?: DE)?(?: TRANSFERENCIA)?|SERVICIO|MOTIVO)(?:$|[: ]+)/;
 const ignore = /\b(?:DEL|LOS|LAS|POR|CON|PAGO|PAGOS|COMPRA|GASTO|CUOTA|TARJETA|TICKET|FACTURA|NRO|BANCO|CREDITO|DEBITO|MONTO|IMPORTE|TOTAL|MERCADO ?PAGO|COMPROBANTE|SERVICIOS?|EFECTIVO|PAGADO|PAGASTE|TRANSFERENCIA|SRL|SAS|ARS|USD)\b/g;
 function nameWords(value: string) {
   return value.normalize("NFKD").replace(/\p{M}/gu, "").toUpperCase().replace(/[^A-Z]+/g, " ")
@@ -157,22 +159,30 @@ function extract(text: string, identify = false): Receipt | null | undefined {
   if (lines.some(line => payroll.test(line))) return null;
   let result: Receipt | undefined;
   for (const [i, line] of lines.entries()) {
-    const anchor = total.exec(line);
+    const debit = debited.exec(line);
+    const anchor = debit ?? total.exec(line);
     let value: string;
     if (anchor) {
       value = line.slice(anchor[0].length);
       if (!value || /^(?:ARS|AR\$|US\$|U\$S|USD|\$)$/.test(value)) value += lines[i + 1] ?? "";
+      // A debit field can sit above account identifiers. Require a monetary marker.
+      if (debit && !currencyPrefix.test(value) && !/\s(?:ARS|USD|PESOS|DOLARES)$/.test(value)) return null;
     } else if (paid.test(line)) {
       // Wallet receipts may print a date between the heading and the charge.
       value = lines[i + 1] ?? "";
       if (paymentDate.test(value)) value = lines[i + 2] ?? "";
-      if (!/^(?:\$|US\$|U\$S|USD\b|ARS\b|AR\$)/.test(value)) continue;
+      if (!currencyPrefix.test(value)) continue;
     } else continue;
     // Exclude taxes, subtotals, tendered cash and other unrelated fields.
     if (!/^(?:[0-9$]|US\$|U\$S|USD\b|ARS\b|AR\$)/.test(value)) continue;
     const next = receiptMoney(value);
     if (!next || (result && (next.currency !== result.currency || next.amount !== result.amount))) return null;
-    result = next;
+    result ??= next;
+    // A logo can produce a stray glyph. Never infer the issuer from destination fields.
+    if (debit && (i === 2 || i === 3 && lines[0]!.length === 1) &&
+      lines[i - 1] === "COMPROBANTE DE TRANSFERENCIA" && /^(?:\S |BANCO )?SANTANDER$/.test(lines[i - 2]!)) {
+      result.origin = "santander";
+    }
   }
   if (!result) return undefined;
   if (identify) result.clues = receiptClues(lines);

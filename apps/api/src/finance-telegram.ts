@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { currentLegalAcknowledgementsSql, pool, withTransaction, type PoolClient } from "@salarivo/database";
-import { buenosAiresDate, emptyFinance, financialPeriod, initialRecordLimit, parseQuickExpense, parseQuickPayment,
+import { buenosAiresDate, emptyFinance, financialPeriod, findInstitution, initialRecordLimit, matchInstitution, parseQuickExpense, parseQuickPayment,
   quickPayment, receiptPayments, suggestCategory, suggestReceiptPayments, type FinanceChanges } from "@salarivo/finance";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { submitTicketCrop } from "./telegram-ticket-ocr.ts";
@@ -265,8 +265,19 @@ async function preview(client: PoolClient, owner: string, event: Event & { kind:
   }
   if (parsed.issue || (!payment && !parsed.amount) || !parsed.label) return say(chat, parsed.issue || help);
   const { label, currency, categoryId } = parsed;
+  // A transfer issuer can narrow a new payment to one account. Never fall back to
+  // another bank or apply this hint to a receipt for an already recorded payment.
+  const origin = payment && !attachOnly && !parsed.accountId ? receipt?.origin : undefined;
   const accountId = parsed.accountId ?? data.settings[0]?.expenseAccountId;
-  const account = data.accounts.find(a => a.id === accountId && a.currency === currency && !a.archived && a.type !== "investment");
+  const candidates = data.accounts.filter(a => a.currency === currency && !a.archived && a.type !== "investment" &&
+    (origin ? (!a.type || a.type === "bank") && (a.institutionId ?? matchInstitution(a.bank || a.label)?.id) === origin
+      : a.id === accountId));
+  const account = candidates.length === 1 ? candidates[0] : undefined;
+  const bank = origin && (findInstitution(origin)?.name ?? origin);
+  if (origin && !account) {
+    return say(chat, "No pude identificar una única cuenta de " + bank + " en " + currency +
+      ". Reenviá la foto con el nombre de la cuenta en el pie o revisá el pago en Salarivo. No se guardó nada.");
+  }
   if (receipt && !account && !attachOnly) {
     return say(chat, "Leí " + currency + " " + shown(receipt.amount) +
       ". Falta la cuenta. Mandá la foto con el nombre de tu cuenta o escribí el gasto completo. No se guardó.");
@@ -280,7 +291,7 @@ async function preview(client: PoolClient, owner: string, event: Event & { kind:
   }
   const date = buenosAiresDate(instant);
   const period = payment?.period ?? financialPeriod(date, data.settings);
-  const via = parsed.accountId ? "Cuenta indicada" : "Cuenta predeterminada";
+  const via = parsed.accountId ? "Cuenta indicada" : bank ? bank + " según comprobante" : "Cuenta predeterminada";
   const when = via + " · " + date.split("-").reverse().join("/");
   let changes: FinanceChanges, prompt: string;
   if (payment) {

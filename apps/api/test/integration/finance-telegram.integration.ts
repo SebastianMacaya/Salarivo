@@ -712,10 +712,12 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
 
       await t.test("a bare photo proposes only the owner's matched payment, even without a default account", async receipts => {
         // Independent setup with its own client quota. Keep both rate limits enabled.
+        let client = 2;
         const setup = (payload: object) => server.inject({ method: "POST", url: connectionUrl, payload,
-          headers: owner.headers, remoteAddress: "192.0.2.3" });
+          headers: owner.headers, remoteAddress: "192.0.2." + client });
         const details = (enabled: boolean) => setup({ action: "paymentDetails", enabled });
         async function connectPhotos() {
+          client++;
           const code = await pairing(connect, setup);
           await webhook(message(update++, code));
           assert.equal((await details(true)).statusCode, 409);
@@ -908,6 +910,55 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
           const outdated = await press(buttonsFor(stale, "pick")[0]!, false);
           assert.match(outdated.text, /no está vigente/);
           assert.deepEqual(outdated.reply_markup?.inline_keyboard, []);
+          assert.equal(await proofCount(), initial! + 1);
+          assert.equal((await setup({ action: "disconnect" })).statusCode, 200);
+        });
+
+        await receipts.test("a rent transfer uses the unique issuing bank in the right currency instead of the default wallet", async () => {
+          await connectPhotos();
+          const today = buenosAiresDate();
+          const next = addMonths(today.slice(0, 7), 1);
+          const bank = { id: randomUUID(), label: "Cuenta privada", type: "bank", institutionId: "santander", currency: "ARS" };
+          const rent = { id: randomUUID(), label: "Alquiler", group: "Alquiler", amount: "200.00", period: next,
+            kind: "expense", currency: "ARS", certainty: "confirmed" };
+          const fees = { ...rent, id: randomUUID(), label: "Expensas", amount: "40.00" };
+          async function change(changes: object) {
+            const { revision } = await owner.book();
+            const result = await server.inject({ method: "POST", url: bookUrl, headers: owner.headers,
+              payload: { requestId: randomUUID(), revision, changes } });
+            assert.equal(result.statusCode, 200);
+          }
+          await change({
+            movements: [rent, fees],
+            accounts: [{ ...bank, id: randomUUID(), label: "Dólares", currency: "USD" },
+              { ...bank, id: randomUUID(), label: "Anterior", archived: true }],
+            settings: [{ id: randomUUID(), mode: "payday", businessDays: 3, holidays: [], workdays: [],
+              paydays: [today], carry: false, expenseAccountId: accountId }],
+          });
+          const transfer = "Santander\nComprobante de Transferencia\nImporte debitado $ 240,00\nConcepto transferencia Alquileres";
+          const caption = "Pago alquiler";
+          const initial = await proofCount();
+          const missing = await readPhoto(transfer, caption);
+          assert.match(missing.text, /única cuenta de Santander en ARS/);
+          assert.equal(missing.reply_markup, undefined);
+          await change({ accounts: [bank] });
+          const draft = await readPhoto(transfer, caption);
+          assert.ok(draft.text.includes("Alquiler conjunto · " + next.split("-").reverse().join("/")));
+          assert.match(draft.text, /ARS 240,00 · Pago total/);
+          assert.match(draft.text, /Santander según comprobante/);
+          assert.equal(await proofCount(), initial);
+          await confirmPhoto(confirmation(draft, /registrar pago/i).save);
+          const paid = (await owner.book()).payments.filter(p => p.movementId === rent.id || p.movementId === fees.id);
+          assert.equal(paid.length, 2);
+          assert.ok(paid[0]?.groupId && paid.every(p => p.rent && p.groupId === paid[0]!.groupId && p.accountId === bank.id));
+          assert.equal(await proofCount(), initial! + 1);
+          await change({ accounts: [{ ...bank, id: randomUUID(), label: "Secundaria" }] });
+          const ambiguous = await readPhoto(transfer, caption);
+          assert.match(ambiguous.text, /única cuenta de Santander en ARS/);
+          assert.equal(ambiguous.reply_markup, undefined);
+          const explicit = await readPhoto(transfer, caption + " con Secundaria");
+          assert.match(explicit.text, /ya figura pagado/);
+          assert.equal(explicit.reply_markup, undefined);
           assert.equal(await proofCount(), initial! + 1);
           assert.equal((await setup({ action: "disconnect" })).statusCode, 200);
         });

@@ -16,6 +16,34 @@ test("ticket totals use exact cents and specific labels instead of the largest n
   assert.equal(parseReceiptTotal("Monto total: $0,01")?.amount, "0.01");
 });
 
+test("bank transfers read the debit, execution date and rent concept without retaining account details", () => {
+  const transfer = [
+    "1", "S Santander", "Comprobante de Transferencia", "Importe debitado       $ 123.456,78",
+    "Cuenta destino 0000000000000000000000", "Titular cuenta destino Ejemplo Ficticio",
+    "Cuenta débito CA $ 000-000000/0", "Concepto transferencia    Alquileres",
+    "Fecha de ejecución   04/09/2026", "Número de comprobante 90123456",
+  ].join("\n");
+  assert.deepEqual(parseReceiptTotal(transfer), { amount: "123456.78", currency: "ARS", origin: "santander" });
+  const bare = parseReceiptTotal(transfer, true);
+  assert.equal(bare?.clues?.match("Alquiler"), "Alquiler");
+  assert.equal(bare?.clues?.date, "2026-09-04");
+  assert.equal(bare?.clues?.paymentDocument, true);
+  assert.equal(bare?.clues?.ambiguous, false);
+  assert.equal(bare?.clues?.match("Ejemplo Ficticio"), undefined);
+  assert.doesNotMatch(JSON.stringify(bare), /Ficticio|000000|90123456|destino/i);
+  assert.equal(parseReceiptTotal(transfer + "\nFecha de pago 05/09/2026", true)?.clues?.ambiguous, true);
+  assert.deepEqual(parseReceiptTotal("Importe debitado:\nUSD 100,25\nBanco destino Santander"),
+    { amount: "100.25", currency: "USD" });
+  assert.equal(parseReceiptTotal("Importe debitado: $ 12,00\nConcepto transferencia\nAlquileres", true)
+    ?.clues?.match("Alquiler"), "Alquiler");
+  for (const extra of ["Total $1", "Monto transferido USD 123.456,78", "Importe debitado $ 999,00", "HABERES"]) {
+    assert.equal(parseReceiptTotal(transfer + "\n" + extra), null);
+  }
+  for (const value of ["\n12345678", "Cuenta destino 11111", "$ 12.34,55", "$ 0,00", "$ 12,0O"]) {
+    assert.equal(parseReceiptTotal("Importe debitado " + value), null);
+  }
+});
+
 test("USD requires clear currency without conflicts or name leakage", () => {
   for (const value of ["USD 1,277.31", "U$S 1.277,31", "US$1277.31", "1.277,31 dólares", "$ 1277,31 USD"]) {
     const text = "Comercio de prueba\nCliente ficticio\nTOTAL " + value;

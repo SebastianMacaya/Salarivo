@@ -51,7 +51,10 @@ Enviá una foto clara por vez, como foto de Telegram, con el total visible. Revi
 | Buscar un pago registrado y adjuntarle la foto | Dejalo vacío | **Adjuntar comprobante** |
 | Cargar un gasto nuevo con su ticket | `merienda MP` | **Guardar** |
 | Registrar un pago y adjuntar el comprobante | `Pagué luz MP` | **Registrar pago** |
+| Pagar el alquiler conjunto de un mes específico | `Pago alquiler 03/2027` | **Registrar pago** |
 | Adjuntar a un pago ya registrado sin cambiar el saldo | `Comprobante de luz` | **Adjuntar comprobante** |
+
+En las transferencias de Santander, el bot reconoce «Importe debitado». Si identifica al banco en el encabezado y omitís la cuenta en el pie, te propone la única cuenta activa de Santander en esa moneda. Si hay varias o falta la cuenta, te pide que la indiques. Revisá el mes antes de confirmar, sobre todo si pagaste por adelantado. En una foto sin texto, «Alquileres» y «Fecha de ejecución» ayudan a encontrar el pago registrado.
 
 Con la **foto sin texto**, el bot compara el destino, el importe y la moneda con pagos de tu libro. Si lee una fecha, busca ese día de pago, aunque corresponda a una factura de otro mes. Sin fecha busca en los últimos 31 días. Si no identifica el destino, podés reenviar la foto indicando el gasto. Un ticket de compra reconocido sin un pago coincidente puede ofrecer **Guardar** como gasto nuevo. Elegí **Cancelar** si ya lo registraste.
 
