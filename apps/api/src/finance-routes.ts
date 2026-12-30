@@ -3,7 +3,7 @@ import { pool, withTransaction, type PoolClient } from "@salarivo/database";
 import { ECONOMIC_SERIES_CODES } from "@salarivo/economic-data";
 import { emptyFinance, type FinanceData, type FinanceRecords } from "@salarivo/finance";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { applyChanges, collectionCount, FinanceError, parseCommand } from "./finance-validation.ts";
+import { applyChanges, collectionCount, FinanceError, parseCommand, type FinanceCommand } from "./finance-validation.ts";
 import { publicBlueQuote, publicLeaseIndex } from "./finance-quote.ts";
 
 type Options = {
@@ -22,7 +22,7 @@ function unpack(record: Record<string, unknown>) {
   };
 }
 
-async function loadBook(client: PoolClient, userId: string, revision: number) {
+async function loadBook(client: PoolClient, userId: string, revision: number, includeContext = true) {
   const data = emptyFinance();
   data.revision = revision;
   const rows = await client.query(recordSql + " AND current_version ORDER BY created_at, id", [userId]);
@@ -30,6 +30,7 @@ async function loadBook(client: PoolClient, userId: string, revision: number) {
     const list: { id: string }[] = data[row.collection as keyof FinanceRecords];
     list.push(unpack(row));
   }
+  if (!includeContext) return data;
   // Follow the current promoted run. Never copy payroll contents into the book.
   data.receipts = (await client.query<FinanceData["receipts"][number]>(`
     SELECT d.id AS "documentId", to_char(s.payroll_period,'YYYY-MM') AS period,
@@ -56,6 +57,37 @@ async function loadBook(client: PoolClient, userId: string, revision: number) {
      WHERE series.code IN ($1,$2) AND series.status = 'ACTIVE'
      ORDER BY obs.observation_date DESC`,
     [ECONOMIC_SERIES_CODES.AR_REFERENCE_USD_ARS, ECONOMIC_SERIES_CODES.AR_GENERAL_PRICE_INDEX])).rows;
+  return data;
+}
+
+// Both entry points share the revision lock, retry check and complete book validation.
+// The Telegram writer only creates manual expenses and never loads the payroll context.
+export async function saveBook(client: PoolClient, owner: string, command: FinanceCommand, includeContext: boolean) {
+  const fingerprint = createHash("sha256").update(JSON.stringify(command)).digest("hex");
+  await client.query("INSERT INTO finance_books(user_id) VALUES ($1) ON CONFLICT DO NOTHING", [owner]);
+  const book = await client.query("SELECT revision FROM finance_books WHERE user_id = $1 FOR UPDATE", [owner]);
+  const revision: number = book.rows[0].revision;
+  const retry = await client.query("SELECT fingerprint FROM finance_changes WHERE user_id = $1 AND request_id = $2",
+    [owner, command.requestId]);
+  if (retry.rowCount && retry.rows[0].fingerprint === fingerprint) return loadBook(client, owner, revision, includeContext);
+  if (retry.rowCount || command.revision !== revision) return null;
+  const data = await loadBook(client, owner, revision, includeContext);
+  const records = applyChanges(data, command.changes, new Date().toISOString());
+  data.revision++;
+  await client.query(`INSERT INTO finance_changes(user_id, request_id, revision, fingerprint)
+    VALUES ($1,$2,$3,$4)`, [owner, command.requestId, data.revision, fingerprint]);
+  await client.query(`UPDATE finance_records SET current_version = false
+    WHERE user_id = $1 AND current_version AND id = ANY($2::uuid[])`, [owner, records.map(r => r.row.id)]);
+  const values = records.map(({ collection, row }) => {
+    const { id, createdAt, updatedAt, documentId, ...payload } = row as typeof row & { documentId?: string };
+    if (Buffer.byteLength(JSON.stringify(payload)) > 24000) throw new FinanceError("El registro es demasiado extenso.");
+    return { id, collection, payload, created_at: createdAt, updated_at: updatedAt, document_id: documentId };
+  });
+  await client.query(`INSERT INTO finance_records(user_id, id, revision, collection, payload, created_at, updated_at, document_id)
+    SELECT $1, item.id, $2, item.collection, item.payload, item.created_at, item.updated_at, item.document_id
+      FROM jsonb_to_recordset($3::jsonb) AS item(id uuid, collection text, payload jsonb,
+        created_at timestamptz, updated_at timestamptz, document_id uuid)`, [owner, data.revision, JSON.stringify(values)]);
+  await client.query("UPDATE finance_books SET revision = $2 WHERE user_id = $1", [owner, data.revision]);
   return data;
 }
 
@@ -114,36 +146,9 @@ export function registerFinanceRoutes(app: FastifyInstance, { requireAuth, ApiEr
     const owner = request.authUser!.id;
     try {
       const command = parseCommand(request.body);
-      const fingerprint = createHash("sha256").update(JSON.stringify(command)).digest("hex");
-      return await withTransaction(async client => {
-        await client.query("INSERT INTO finance_books(user_id) VALUES ($1) ON CONFLICT DO NOTHING", [owner]);
-        const book = await client.query("SELECT revision FROM finance_books WHERE user_id = $1 FOR UPDATE", [owner]);
-        const revision: number = book.rows[0].revision;
-        const retry = await client.query("SELECT fingerprint FROM finance_changes WHERE user_id = $1 AND request_id = $2",
-          [owner, command.requestId]);
-        if (retry.rowCount && retry.rows[0].fingerprint === fingerprint) return { data: await loadBook(client, owner, revision) };
-        if (retry.rowCount || command.revision !== revision) {
-          throw new ApiError(409, "FINANCE_CONFLICT", "Tus datos cambiaron. Actualizá antes de continuar.");
-        }
-        const data = await loadBook(client, owner, revision);
-        const records = applyChanges(data, command.changes, new Date().toISOString());
-        data.revision++;
-        await client.query(`INSERT INTO finance_changes(user_id, request_id, revision, fingerprint)
-          VALUES ($1,$2,$3,$4)`, [owner, command.requestId, data.revision, fingerprint]);
-        await client.query(`UPDATE finance_records SET current_version = false
-          WHERE user_id = $1 AND current_version AND id = ANY($2::uuid[])`, [owner, records.map(r => r.row.id)]);
-        const values = records.map(({ collection, row }) => {
-          const { id, createdAt, updatedAt, documentId, ...payload } = row as typeof row & { documentId?: string };
-          if (Buffer.byteLength(JSON.stringify(payload)) > 24000) throw new FinanceError("El registro es demasiado extenso.");
-          return { id, collection, payload, created_at: createdAt, updated_at: updatedAt, document_id: documentId };
-        });
-        await client.query(`INSERT INTO finance_records(user_id, id, revision, collection, payload, created_at, updated_at, document_id)
-          SELECT $1, item.id, $2, item.collection, item.payload, item.created_at, item.updated_at, item.document_id
-            FROM jsonb_to_recordset($3::jsonb) AS item(id uuid, collection text, payload jsonb,
-              created_at timestamptz, updated_at timestamptz, document_id uuid)`, [owner, data.revision, JSON.stringify(values)]);
-        await client.query("UPDATE finance_books SET revision = $2 WHERE user_id = $1", [owner, data.revision]);
-        return { data };
-      });
+      const data = await withTransaction(client => saveBook(client, owner, command, true));
+      if (!data) throw new ApiError(409, "FINANCE_CONFLICT", "Tus datos cambiaron. Actualizá antes de continuar.");
+      return { data };
     } catch (error) {
       if (error instanceof FinanceError) throw new ApiError(400, "INVALID_FINANCE_RECORD", error.message);
       throw error;

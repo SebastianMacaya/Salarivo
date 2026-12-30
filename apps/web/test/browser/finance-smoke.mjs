@@ -37,6 +37,7 @@ function install(book, owner, failure) {
   window.__failure = failure;
   window.fetch = async (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+    if (url.pathname === '/api/v1/finance/telegram' && !init.body) return Response.json({ data: { status: 'disconnected' } });
     if (url.pathname !== '/api/v1/finance') return other(input, init);
     if (new Headers(init.headers).get('X-Finance-Owner') !== owner) throw new Error('Missing owner binding');
     if (window.__failure) return Response.json({ error: { code: 'QA', message: 'Error QA' } }, { status: 503 });
@@ -257,6 +258,7 @@ try {
   }
   if (!process.env.SALARIVO_ONLY_IMPORT && !process.env.SALARIVO_ONLY_SETTINGS) {
     const tools = {browser,visit,verifyWrites,click,input,change,submit,panel,layout,page,dialog,render,sample};
+    if (!scenario || scenario === 'telegram') await (await import('./finance-telegram-browser.mjs')).telegramChecks(tools);
     if (!scenario || scenario === 'lease-contract') await (await import('./finance-lease-contract-browser.mjs')).leaseContractChecks(tools);
     if (!scenario || scenario === 'leases') await (await import('./finance-leases-browser.mjs')).leaseChecks(tools);
     if (!scenario || scenario === 'lease-import') await (await import('./finance-lease-import-browser.mjs')).leaseImportScenarios(tools);

@@ -9,6 +9,7 @@ import { dateLabel, money, periodLabel } from './format';
 import { Amount, Check, CurrencyField, DateTime, Notes, field, id, localTime, numeric,
   optionalAmount, readTime, written } from './finance-controls';
 import { exportOptions, financeCsv, portableBook, readInitialBook, type ExportKind } from './finance-portability';
+import { FinanceTelegram } from './finance-telegram';
 import styles from './finance-settings.module.css';
 
 type Props = {
@@ -388,5 +389,6 @@ export function FinanceSettings(props: Props) {
         <Section {...props} key={Section === History ? props.data.revision : title}/>
       </div>
     </details>)}
+    <FinanceTelegram api={props.api} />
   </section>;
 }

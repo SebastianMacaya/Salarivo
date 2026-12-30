@@ -1,6 +1,6 @@
 # Entidades financieras y redes de pago
 
-El [catálogo local](../apps/web/app/finance-institutions.ts) contiene 36 entidades, 10 opciones genéricas y un listado independiente de redes. El país identifica el mercado de uso. El estado activo controla la selección en la aplicación. El catálogo sugiere nombres y productos, sin abrir cuentas, conectar con proveedores ni deducir saldos. Los identificadores se mantienen estables aunque cambie el nombre comercial.
+El [catálogo local](../packages/finance/src/institutions.ts) contiene 36 entidades, 10 opciones genéricas y un listado independiente de redes. El país identifica el mercado de uso. El estado activo controla la selección en la aplicación. El catálogo sugiere nombres y productos, sin abrir cuentas, conectar con proveedores ni deducir saldos. Los identificadores se mantienen estables aunque cambie el nombre comercial.
 
 La búsqueda admite siglas, marcas anteriores, tildes y variaciones en espacios y puntuación. Para los títulos de los resúmenes se comparan palabras completas. Cuando hay dos entidades distintas se omite la sugerencia. Una corrección manual o una selección explícita tiene prioridad.
 

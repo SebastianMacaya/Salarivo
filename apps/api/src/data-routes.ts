@@ -1132,6 +1132,8 @@ function privacyExportStream(
                 app_user.email_verified_at, app_user.onboarding_completed_at,
                 app_user.primary_country_code, app_user.primary_country_confirmed_at, app_user.suggested_country_code,
                 app_user.last_login_at, app_user.created_at,
+                (SELECT jsonb_build_object('username', username, 'createdAt', created_at, 'linkedAt', linked_at)
+                   FROM finance_telegram WHERE user_id = app_user.id) AS telegram,
                 factor.enabled_at AS mfa_enabled_at,
                 COALESCE(recovery.codes_remaining, 0)::integer AS recovery_codes_remaining
            FROM users app_user
@@ -1162,6 +1164,7 @@ function privacyExportStream(
           suggestedCountryCode: row.suggested_country_code,
           lastLoginAt: row.last_login_at,
           createdAt: row.created_at,
+          ...(row.telegram ? { telegram: row.telegram } : {}),
           secondFactor: {
             enabled: row.mfa_enabled_at !== null,
             enabledAt: row.mfa_enabled_at,

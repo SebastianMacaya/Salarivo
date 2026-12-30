@@ -35,6 +35,7 @@ import {
 } from "./admin-rbac.ts";
 import { registerAdminRoutes } from "./admin-routes.ts";
 import { registerDataRoutes } from "./data-routes.ts";
+import { registerTelegramRoutes, telegramWebhook } from "./finance-telegram.ts";
 import { registerFinanceRoutes } from "./finance-routes.ts";
 import type { Storage } from "./storage.ts";
 import { registerGoogleAuthRoutes } from "./google-auth-routes.ts";
@@ -582,7 +583,7 @@ type LegalQuery = { version?: string };
 
 export async function buildApp(
   config: ApiConfig,
-  options: { provisionStorage?: boolean; googleOidc?: GoogleOidcClient; storage?: Storage } = {},
+  options: { provisionStorage?: boolean; googleOidc?: GoogleOidcClient; storage?: Storage; telegramFetch?: typeof fetch } = {},
 ): Promise<FastifyInstance> {
   const app = Fastify({
     bodyLimit: 256 * 1024,
@@ -597,6 +598,8 @@ export async function buildApp(
               paths: [
                 "req.headers.authorization",
                 "req.headers.cookie",
+                'req.headers["x-telegram-bot-api-secret-token"]',
+                "req.body", "body.token", "body.message", "body.callback_query",
                 "res.headers.set-cookie",
               ],
               censor: "[REDACTED]",
@@ -628,6 +631,9 @@ export async function buildApp(
   });
 
   app.addHook("onRequest", async (request) => {
+    // This server-to-server POST rejects browser credentials and verifies a per-bot secret.
+    if (request.method === "POST" && request.url === telegramWebhook &&
+      request.headers.origin === undefined && request.headers.cookie === undefined) return;
     if (
       request.url.startsWith("/api/v1/") &&
       !hasTrustedMutationOrigin(request.method, request.headers.origin, config.publicOrigin)
@@ -2036,6 +2042,8 @@ export async function buildApp(
 
   await registerJurisdictionRoutes(app, { config, requireAuth, ApiError });
   registerFinanceRoutes(app, { requireAuth, ApiError });
+  registerTelegramRoutes(app, { requireAuth, ApiError, publicOrigin: config.publicOrigin,
+    telegramFetch: options.telegramFetch ?? fetch });
 
   await registerDataRoutes(app, {
     config,

@@ -33,6 +33,8 @@ El esquema conserva una política por cuenta y la copia al documento; el product
 | UserCorrection | PostgreSQL | mientras exista el campo corregido o hasta borrado solicitado |
 | datos estructurados | PostgreSQL | hasta eliminación del documento/cuenta según elección |
 | libro financiero, alquileres, hábitos, constancias de operación y versiones | PostgreSQL, `finance_books`, `finance_changes` y `finance_records` | hasta la eliminación de la cuenta, incluidas anulaciones, reversiones y referencias de conciliación |
+| conexión de Telegram | PostgreSQL, `finance_telegram` | bot, fechas, último identificador de mensaje y huellas hasta la desconexión o eliminación de la cuenta. El código de enlace vence a los diez minutos. La exportación incluye usuario del bot y fechas. El token no se guarda |
+| borrador de Telegram | memoria del proceso de API | vence a los diez minutos, con limpieza cada quince segundos, o se consume al guardar o cancelar. Solo el gasto confirmado y su pago pasan al libro. Telegram gestiona la conversación por separado |
 | factura, comprobante o documentación de alquiler | storage privado y `finance_attachments` | el PDF validado queda disponible hasta que el titular elimine el adjunto o solicite la baja de cuenta |
 | lectura optativa de alquileres | PostgreSQL, `finance_attachment_suggestions` | líneas candidatas por página, indicador de lectura parcial y huella del PDF accesibles por 15 minutos como máximo desde su registro. La eliminación del adjunto borra estas sugerencias |
 | archivo local de importación financiera y vista previa | memoria del navegador | se descartan al cerrar la página o descartar la vista previa. El archivo elegido permanece bajo control del titular |

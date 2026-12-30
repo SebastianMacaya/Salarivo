@@ -22,6 +22,14 @@ En **Cuentas → Agregar cuenta**, buscá la entidad por nombre o sigla. Con **O
 - **Ocultar últimos 4 dígitos** conserva el nombre de los productos. El ojo oculta también importes y datos sensibles. **Archivar** conserva el historial y retira la cuenta de los saldos activos. **Incluir en mi dinero disponible** afecta también el punto de partida de proyecciones que usan ese saldo. Podés excluir un compromiso de la proyección desde sus detalles.
 - En **Tarjetas** elegí emisor, red y tipo. El formato puede ser físico o virtual. Las adicionales comparten el resumen de la titular. Las de débito y prepagas usan la cuenta asociada. Los cuatro últimos dígitos son opcionales. Nunca ingreses el número completo, PIN, claves o código de seguridad.
 
+### Gastos por Telegram
+
+En **Ajustes → Gastos por Telegram**, creá un bot exclusivo con [BotFather](https://t.me/BotFather) y el comando `/newbot`. Pegá el token únicamente en el campo de Salarivo y tocá **Vincular bot**. Abrí el enlace desde tu Telegram, tocá **Iniciar** y volvé a **Verificar conexión**. El enlace autoriza al primer chat privado que lo use. No lo compartas. Si vence, generá otro.
+
+Probá con `2500 merienda MP` o `dos mil quinientos merienda efectivo`. Se acepta una cuenta activa en la misma moneda, por su nombre o alias. Si omitís la cuenta se usa tu predeterminada de gastos cuando corresponde. Se aplican tus propias reglas de categorías. Revisá el importe, la fecha y el detalle. **Guardar** registra un gasto pagado con la fecha del mensaje en Argentina. **Cancelar** descarta el borrador. Si la respuesta tarda, revisá los movimientos antes de repetir la carga.
+
+Telegram recibe lo que escribís. Evitá enviar datos bancarios, recibos o claves. **Desconectar bot** corta el acceso al libro y mantiene los movimientos confirmados. El historial del chat se gestiona en Telegram.
+
 ## 2. Registrar un gasto
 
 1. Tocá **+ Gasto** y escribí el importe. Podés usar coma para los centavos. La descripción es opcional.
