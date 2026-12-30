@@ -6,7 +6,7 @@
 
 ## Contexto
 
-La carga cotidiana desde el teléfono necesita una confirmación breve y explícita. El bot se limita a crear un gasto manual pagado desde una cuenta de la persona. Telegram recibe el contenido de la conversación.
+La carga cotidiana desde el teléfono necesita una confirmación breve y explícita. El bot distingue el alta de un gasto manual pagado del registro de un pago sobre un compromiso existente. Telegram recibe el contenido de la conversación.
 
 ## Decisión
 
@@ -15,6 +15,12 @@ Cada titular configura su propio bot desde una sesión autenticada con el contro
 La [migración 039](../../packages/database/migrations/039_finance_telegram.sql) guarda huellas del secreto del webhook y del código del [enlace de un solo uso](https://core.telegram.org/bots/features#deep-linking). El código dura diez minutos. Al vincular se reemplaza su huella por un HMAC del chat privado, calculado con el secreto recibido en la cabecera. El primer chat que presente el código correcto queda autorizado. Cada mensaje exige remitente humano igual al chat, titular activo con sus aceptaciones vigentes y secreto correcto. La desvinculación elimina esa autorización.
 
 La respuesta al webhook contiene una [operación de Telegram](https://core.telegram.org/bots/api#making-requests-when-getting-updates). Los botones identifican el borrador con un valor aleatorio. El proceso de API retiene hasta diez borradores por conexión y mil en total. Cada uno vence a los diez minutos y se retira en el siguiente barrido de quince segundos. El bloqueo de la vinculación serializa las confirmaciones. El identificador creciente del mensaje en el chat evita repeticiones. La revisión, el identificador de solicitud y las validaciones del libro protegen la escritura atómica del gasto y su pago.
+
+## Pagos sobre compromisos existentes
+
+El alta común conserva la confirmación **Guardar**. Para registrar un pago con **Registrar pago** se exige además verificación vigente del teléfono al preparar y al confirmar. El importe puede provenir del mensaje, del total de un ticket o del saldo pendiente de una única obligación confirmada. Se comparte con el chat el período, el importe propuesto y el saldo de esa obligación si queda un resto, sin enviar etiquetas privadas del libro, números de cuenta ni saldos bancarios. La cuenta de origen es la indicada o la predeterminada y debe usar la moneda del compromiso.
+
+El borrador de pago solo agrega registros de pago sobre gastos, resúmenes o cuotas de préstamo del titular. Un alquiler conjunto usa el mismo grupo y reparto que la web. La falta de coincidencia, una ambigüedad, un exceso o un compromiso saldado impiden confirmar. Los cambios del total de la deuda, la conciliación y la conversión de moneda requieren la web. El bot carece de acceso para transferir dinero.
 
 ## Contacto y lectura opcional de tickets
 
@@ -40,6 +46,6 @@ Un bot común concentraría en una credencial la conversación de todos los titu
 
 ## Consecuencias y revisión
 
-La primera versión requiere una sola instancia de API para conservar borradores entre solicitudes. Un reinicio o un cambio concurrente del libro requiere repetir el borrador. Telegram puede seguir enviando eventos al endpoint tras la desconexión, donde quedan rechazados. Si falla la entrega de una respuesta conviene consultar los movimientos antes de reintentar. El chat no sirve para consultar información del libro, del banco ni de los recibos.
+La primera versión requiere una sola instancia de API para conservar borradores entre solicitudes. Un reinicio o un cambio concurrente del libro requiere repetir el borrador. Telegram puede seguir enviando eventos al endpoint tras la desconexión, donde quedan rechazados. Si falla la entrega de una respuesta conviene consultar los movimientos antes de reintentar. El chat limita las consultas a la preparación de un pago concreto.
 
 Antes de aceptar o ampliar esta decisión, revisar la retención, las pruebas de aislamiento entre cuentas y la experiencia de cancelación. Para escalar a varias instancias hace falta resolver la continuidad y el consumo único del borrador.

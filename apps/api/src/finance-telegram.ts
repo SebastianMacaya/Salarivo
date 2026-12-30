@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { currentLegalAcknowledgementsSql, pool, withTransaction, type PoolClient } from "@salarivo/database";
-import { buenosAiresDate, emptyFinance, financialPeriod, parseQuickExpense, suggestCategory } from "@salarivo/finance";
+import { buenosAiresDate, emptyFinance, financialPeriod, parseQuickExpense, parseQuickPayment, quickPayment,
+  suggestCategory, type FinanceChanges } from "@salarivo/finance";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { submitTicketCrop } from "./telegram-ticket-ocr.ts";
 import { readTelegramReceipt } from "./telegram-receipt.ts";
@@ -12,7 +13,7 @@ const path = "/api/v1/finance/telegram";
 export const telegramWebhook = path + "/webhook";
 const secretHeader = "x-telegram-bot-api-secret-token";
 const ttl = 10 * 60_000;
-const help = "Escribí el importe, el gasto y la cuenta. Por ejemplo, 2500 merienda MP. Revisá el borrador y tocá Guardar o Cancelar. No envíes claves ni números bancarios.";
+const help = "Para un gasto nuevo, escribí «2500 merienda MP».\nPara un pendiente, «ya pagué la luz con MP». Si pagaste una parte, «pagué 5000 de luz MP». Podés indicar el período con MM/AAAA.\nRevisá y confirmá el borrador. Solo se registra en Salarivo. No envíes claves ni números bancarios.";
 const hash = (text: string) => createHash("sha256").update(text).digest();
 type Options = Parameters<typeof financeOwnerGuard>[0] & {
   publicOrigin: string; telegramFetch: typeof fetch; telegramReceipt: typeof readTelegramReceipt;
@@ -101,7 +102,7 @@ export function readTelegramEvent(input: unknown, botId: string): Event | null {
   return action ? { ...base, kind: "button", queryId: callback.id, save: action[1] === "save", nonce: action[2]! } : null;
 }
 
-type Draft = { binding: string; expires: number; command: FinanceCommand; photo: boolean };
+type Draft = { binding: string; expires: number; command: FinanceCommand; photo: boolean; payment: boolean };
 type State = {
   drafts: Map<string, Draft>;
   pending: Map<string, { token: Buffer; expires: number }>;
@@ -119,11 +120,13 @@ function revoke(state: State, binding: string, all: boolean) {
   }
 }
 const say = (chat_id: number, text: string) => ({ method: "sendMessage", chat_id, text });
+const shown = (amount: string) => amount.replace(".", ",").replace(/\B(?=(\d{3})+,)/g, ".");
+const month = (period: string) => period.split("-").reverse().join("/");
 
 async function preview(client: PoolClient, owner: string, event: Event & { kind: "message" | "photo" },
-  binding: string, drafts: Map<string, Draft>, receipt?: Receipt, assisted = false) {
+  binding: string, drafts: Map<string, Draft>, verified: boolean, receipt?: Receipt, assisted = false) {
   const { text, chat, at } = event;
-  if (text.startsWith("/") || (!text && !receipt)) return say(chat, help);
+  if ((text.startsWith("/") && !/^\/pago\b/i.test(text)) || (!text && !receipt)) return say(chat, help);
   const book = await client.query("SELECT revision FROM finance_books WHERE user_id = $1 FOR SHARE", [owner]);
   if (!book.rowCount) return say(chat, "Agregá una cuenta en Finanzas antes de cargar gastos.");
   const data = emptyFinance();
@@ -133,8 +136,10 @@ async function preview(client: PoolClient, owner: string, event: Event & { kind:
     const list: { id: string }[] = data[row.collection as "accounts" | "categories" | "rules" | "settings"];
     list.push({ ...row.payload, id: row.id });
   }
-  const parsed = parseQuickExpense(receipt ? receipt.currency + " " + receipt.amount + " " + text : text, data);
-  if (receipt && (parsed.issue || parsed.amount !== receipt.amount || parsed.currency !== receipt.currency)) {
+  const payment = parseQuickPayment(text, data, receipt?.currency);
+  if (payment && !verified) return say(chat, verifyHelp);
+  const parsed = payment ?? parseQuickExpense(receipt ? receipt.currency + " " + receipt.amount + " " + text : text, data);
+  if (receipt && (parsed.issue || (payment ? !!parsed.amount : parsed.amount !== receipt.amount) || parsed.currency !== receipt.currency)) {
     return say(chat, "Usá el pie de foto solo para el detalle y la cuenta, por ejemplo, merienda MP. No se guardó el gasto.");
   }
   if (receipt && !parsed.label) {
@@ -142,12 +147,12 @@ async function preview(client: PoolClient, owner: string, event: Event & { kind:
     const suggested = suggestCategory(data, parsed.label);
     if (suggested) parsed.categoryId = suggested;
   }
-  if (parsed.issue || !parsed.amount || !parsed.label) return say(chat, parsed.issue || help);
-  const { label, amount, currency, categoryId } = parsed;
+  if (parsed.issue || (!payment && !parsed.amount) || !parsed.label) return say(chat, parsed.issue || help);
+  const { label, currency, categoryId } = parsed;
   const accountId = parsed.accountId ?? data.settings[0]?.expenseAccountId;
   const account = data.accounts.find(a => a.id === accountId && a.currency === currency && !a.archived && a.type !== "investment");
   if (receipt && !account) {
-    return say(chat, "Leí " + currency + " " + amount.replace(".", ",") +
+    return say(chat, "Leí " + currency + " " + shown(receipt.amount) +
       ". Falta la cuenta. Mandá la foto con el nombre de tu cuenta o escribí el gasto completo. No se guardó.");
   }
   if (!account) return say(chat, "Incluí el nombre de una cuenta activa en " + currency + " o elegí la predeterminada en Finanzas.");
@@ -159,21 +164,59 @@ async function preview(client: PoolClient, owner: string, event: Event & { kind:
   if (drafts.size >= 1000 || [...drafts.values()].filter(draft => draft.binding === binding).length >= 10) {
     return say(chat, "Hay varios borradores abiertos. Guardá o cancelá uno antes de seguir.");
   }
-  const date = buenosAiresDate(instant), movementId = randomUUID();
-  const command = parseCommand({ revision: book.rows[0].revision, requestId: randomUUID(), changes: {
-    movements: [{ id: movementId, date, period: financialPeriod(date, data.settings), kind: "expense", source: "manual",
-      amount, currency, label, accountId, certainty: "confirmed", ...(categoryId && { categoryId }) }],
-    payments: [{ id: randomUUID(), movementId, accountId, at: instant, amount }],
-  } });
-  const nonce = randomBytes(16).toString("base64url");
-  drafts.set(nonce, { binding, photo: !!receipt, expires: Date.now() + ttl, command });
-  const shown = amount.replace(".", ",").replace(/\B(?=(\d{3})+,)/g, ".");
+  const date = buenosAiresDate(instant);
+  const period = payment?.period ?? financialPeriod(date, data.settings);
   const via = parsed.accountId ? "Cuenta indicada" : "Cuenta predeterminada";
+  const when = via + " · " + date.split("-").reverse().join("/");
+  const photoNote = assisted ? "GLM-OCR ayudó a leer el total. Revisalo.\n" : receipt ? "Leí el ticket. Revisá el total.\n" : "";
+  let changes: FinanceChanges, prompt: string;
+  if (payment) {
+    // Only the verified chat can look up an obligation. Do not load payroll or income.
+    const records = await client.query(`WITH obligations AS (
+        SELECT collection, id, payload FROM finance_records
+        WHERE user_id=$1 AND current_version AND collection='movements' AND payload->>'currency'=$3
+          AND (payload->>'kind'='payoff' OR (payload->>'kind' IN ('expense','statement','loan') AND payload->>'period'=$2))
+      )
+      SELECT * FROM obligations UNION ALL
+      SELECT collection, id, payload FROM finance_records WHERE user_id=$1 AND current_version AND (
+        (collection='payments' AND payload->>'movementId' IN (SELECT id::text FROM obligations)) OR
+        (collection='cards' AND id::text IN (SELECT payload->>'cardId' FROM obligations)) OR
+        (collection='loans' AND id::text IN (SELECT payload->>'loanId' FROM obligations)))`,
+      [owner, period, currency]);
+    for (const row of records.rows) {
+      const list: { id: string }[] = data[row.collection as "payments" | "movements" | "cards" | "loans"];
+      list.push({ ...row.payload, id: row.id });
+    }
+    const result = quickPayment(data, { label, period, currency, accountId: account.id, at: instant,
+      amount: receipt?.amount ?? payment.amount }, randomUUID);
+    if ("issue" in result) return say(chat, "Período " + month(period) + ". " + result.issue);
+    changes = result.changes;
+    const status = result.pending === "0.00" ? "Pago total" : "Pago parcial · quedan " + currency + " " + shown(result.pending);
+    prompt = (result.rental ? "Alquiler conjunto" : label) + " · " + month(period) + "\n" +
+      currency + " " + shown(result.amount) + " · " + status + "\n" + when +
+      "\n¿Registrás el pago sobre el pendiente? No se transfiere dinero.";
+  } else {
+    const { amount } = parsed;
+    const movementId = randomUUID();
+    changes = {
+      movements: [{ id: movementId, date, period, kind: "expense", source: "manual",
+        amount, currency, label, accountId: account.id, certainty: "confirmed", ...(categoryId && { categoryId }) }],
+      payments: [{ id: randomUUID(), movementId, accountId: account.id, at: instant, amount }],
+    };
+    prompt = label + " · " + currency + " " + shown(amount) + "\n" + when + "\n¿Lo guardás como gasto pagado?";
+  }
+  let command: FinanceCommand;
+  try { command = parseCommand({ revision: book.rows[0].revision, requestId: randomUUID(), changes }); }
+  catch (error) {
+    if (error instanceof FinanceError) return say(chat, "No pude preparar el borrador. Revisá la operación en Salarivo.");
+    throw error;
+  }
+  const nonce = randomBytes(16).toString("base64url");
+  drafts.set(nonce, { binding, photo: !!receipt, payment: !!payment, expires: Date.now() + ttl, command });
   return {
-    ...say(chat, (assisted ? "GLM-OCR ayudó a leer el total. Revisalo.\n" : receipt ? "Leí el ticket. Revisá el total.\n" : "") + label + " · " + currency + " " + shown + "\n" + via + " · " + date.split("-").reverse().join("/") +
-      "\n¿Lo guardás como gasto pagado? Tenés 10 minutos."),
+    ...say(chat, photoNote + prompt + " Tenés 10 minutos."),
     reply_markup: { inline_keyboard: [[
-      { text: "Guardar", callback_data: "save:" + nonce }, { text: "Cancelar", callback_data: "cancel:" + nonce },
+      { text: payment ? "Registrar pago" : "Guardar", callback_data: "save:" + nonce }, { text: "Cancelar", callback_data: "cancel:" + nonce },
     ]] },
   };
 }
@@ -223,7 +266,7 @@ async function processPhoto(job: PhotoWork, options: Options, state: State) {
     if (!receipt || event.at < Date.now() - ttl) {
       return say(event.chat, "No pude confirmar un total único. Enviá una foto clara de un solo ticket o escribí el gasto. No se guardó nada.");
     }
-    return preview(client, owner, event, digest.toString("hex"), state.drafts, receipt, assisted);
+    return preview(client, owner, event, digest.toString("hex"), state.drafts, true, receipt, assisted);
   });
   if (result) {
     const { method: _method, ...message } = result;
@@ -295,10 +338,10 @@ async function receive(client: PoolClient, secret: string, body: unknown, state:
     if (link.photo_token && event.text === "/help") {
       return say(event.chat, help + " También podés enviar una foto por ticket con la cuenta en el pie, por ejemplo, MP.");
     }
-    return preview(client, owner, event, binding, drafts);
+    return preview(client, owner, event, binding, drafts, link.verified);
   }
   const draft = drafts.get(event.nonce);
-  if (!draft || draft.binding !== binding || (draft.photo && !link.photo_token) || draft.expires <= Date.now()) {
+  if (!draft || draft.binding !== binding || (draft.photo && !link.photo_token) || (draft.payment && !link.verified) || draft.expires <= Date.now()) {
     return { method: "answerCallbackQuery", callback_query_id: event.queryId,
       text: "El borrador venció o ya se procesó. Revisá tus movimientos antes de reenviarlo." };
   }
@@ -306,12 +349,13 @@ async function receive(client: PoolClient, secret: string, body: unknown, state:
   drafts.delete(event.nonce);
   const edit = (text: string) => ({ method: "editMessageText", chat_id: event.chat, message_id: event.message,
     text, reply_markup: { inline_keyboard: [] } });
-  if (!event.save) return edit("Cancelado. No se registró el gasto.");
+  if (!event.save) return edit(draft.payment ? "Cancelado. No se registró el pago." : "Cancelado. No se registró el gasto.");
   try {
     const saved = await saveBook(client, owner, draft.command, false);
-    return saved ? edit("Gasto guardado en Salarivo.") : edit("Tus datos cambiaron. No se guardó. Volvé a enviar el gasto.");
+    if (!saved) return edit("Tus datos cambiaron. No se guardó. Revisá tus movimientos antes de reenviar el mensaje.");
+    return edit(draft.payment ? "Pago registrado en Salarivo." : "Gasto guardado en Salarivo.");
   } catch (error) {
-    if (error instanceof FinanceError) return edit("No se guardó el gasto. Revisá los datos en Salarivo.");
+    if (error instanceof FinanceError) return edit("No se guardó. Revisá los datos en Salarivo.");
     throw error;
   }
 }

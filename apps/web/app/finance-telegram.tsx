@@ -112,7 +112,12 @@ export function FinanceTelegram({ api }: Props) {
       </>}
       {state?.status === 'connected' && <>
         <p className={styles.result} role="status">Chat privado conectado con <strong>@{state.username}</strong></p>
-        <p>Escribí importe, detalle y cuenta. Por ejemplo, <strong>3500 merienda efectivo</strong>. Revisá el gasto y tocá <strong>Guardar</strong> o <strong>Cancelar</strong> en el chat.</p>
+        <p>Para un gasto nuevo, escribí <strong>3500 merienda efectivo</strong>. Revisá el gasto y tocá <strong>Guardar</strong> o <strong>Cancelar</strong>.</p>
+        <div className={styles.block}>
+          <h3>Pagos de pendientes</h3>
+          <p>Escribí <strong>Ya pagué la luz con MP</strong> o, si pagaste una parte, <strong>Pagué 5000 de luz MP</strong>. Para otro período agregá el mes y el año, por ejemplo, <strong>11/2026</strong>.</p>
+          <p>{state.phone !== 'verified' && 'Primero verificá tu teléfono. '}El chat muestra el importe y el período. <strong>Registrar pago</strong> actualiza el pendiente sin crear otro gasto ni transferir dinero.</p>
+        </div>
         <div className={styles.block}>
           <h3>{state.phone === 'verified' ? 'Teléfono verificado' : 'Verificación por teléfono'}</h3>
           {state.activationPending ? <p role="status">Para activar las fotos, enviá <strong>/verificar</strong> a tu bot y compartí tu contacto. Tenés 10 minutos desde que enviaste el token. Si venció el plazo, renová la activación.</p>
@@ -126,9 +131,9 @@ export function FinanceTelegram({ api }: Props) {
         </div>
         <div className={styles.block}>
           <h3>Fotos de tickets</h3>
-          {state.photos && state.phone !== 'required' && <p role="status">Fotos activadas. Mandá la foto con un comentario como <strong>merienda MP</strong> o <strong>MP</strong>. Si omitís la cuenta, se usa la predeterminada cuando existe.</p>}
+          {state.photos && state.phone !== 'required' && <p role="status">Fotos activadas. Escribí <strong>merienda MP</strong> para un gasto nuevo o <strong>pagué luz MP</strong> para un pendiente en el pie de foto. Si omitís la cuenta, se usa la predeterminada cuando existe.</p>}
           {!state.photos && !state.activationPending && !configure && <p>Cargá el importe desde una foto. Para activar esta opción vas a confirmar tu número en el chat.</p>}
-          {(configure || state.photos) && <p>Telegram recibe los tickets. Salarivo intenta leer el total en sus servidores con reconocimiento de texto (OCR) y descarta la foto. El gasto se registra cuando tocás <strong>Guardar</strong>.</p>}
+          {(configure || state.photos) && <p>Telegram recibe los tickets. Salarivo intenta leer el total en sus servidores con reconocimiento de texto (OCR) y descarta la foto. Revisá el importe antes de confirmar.</p>}
           {state.photos && <div className={styles.stack}>
             <h3>Ayuda de IA para el total</h3>
             <p>Si la lectura local deja dudas y se pueden aislar las cifras, Salarivo envía solo ese recorte a GLM-OCR de Z.ai. El resto del ticket queda fuera de la consulta.</p>

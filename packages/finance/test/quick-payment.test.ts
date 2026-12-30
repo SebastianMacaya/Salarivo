@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { emptyFinance, parseQuickPayment, quickPayment, type Movement } from "../src/index.ts";
+
+const period = "2026-03", at = "2026-03-04T12:00:00.000Z";
+const bill: Movement = { id: "bill", label: "Luz", amount: "600.45", currency: "ARS", period, kind: "expense", certainty: "confirmed" };
+function sample() {
+  const data = emptyFinance();
+  data.accounts.push({ id: "wallet", label: "Mercado Pago", currency: "ARS" },
+    { id: "bank", label: "Santander", currency: "ARS" }, { id: "usd", label: "Ahorro", currency: "USD" });
+  data.movements.push({ ...bill });
+  return data;
+}
+function prepare(data: ReturnType<typeof sample>, text: string) {
+  const input = parseQuickPayment(text, data);
+  assert.ok(input && input.accountId && !input.issue, text);
+  let sequence = 0;
+  return quickPayment(data, { period, ...input, at, accountId: input.accountId }, () => String(++sequence));
+}
+
+test("payment messages keep periods, accounts and exact amounts separate from new expenses", () => {
+  const data = sample();
+  for (const text of ["2500 merienda MP", "Luz Mercado Pago", "Gasté 200 en té", "MP"]) {
+    assert.equal(parseQuickPayment(text, data), undefined);
+  }
+  for (const text of ["Hoy ya pagué la luz con MP", "pague luz mercadopago", "Aboné la factura de la luz MP", "/pago luz MP"]) {
+    const preview = prepare(data, text);
+    assert.ok(!("issue" in preview));
+    assert.equal(preview.amount, "600.45");
+    assert.equal(preview.pending, "0.00");
+    assert.equal(preview.changes.movements, undefined);
+    assert.equal(preview.changes.payments?.[0]?.movementId, "bill");
+  }
+  assert.deepEqual(parseQuickPayment("pagué cinco mil de gas de 11/2025 MP", data), {
+    amount: "5000.00", accountId: "wallet", currency: "ARS", label: "gas", period: "2025-11",
+  });
+  assert.equal(parseQuickPayment("pagué luz desde ahorro", data, "USD")?.accountId, "usd");
+  assert.ok(parseQuickPayment("pagué luz ARS desde ahorro", data, "USD")?.issue);
+  for (const text of ["Pagué 0 de luz", "Pagué -2 de luz", "luz ya la pagué 500 MP", "Pagué luz 30 y gas 40",
+    "Pagué cuota 2 MP", "pagué Visa Santander", "Pagué luz con otra cuenta", "pagué gas MP Santander",
+    "pagué luz 10/2026 12/2026", "Pagué luz MP\n100", "Pagué 50 CVV", "pagué 1234 5678 9012 3456 visa MP"]) {
+    assert.ok(parseQuickPayment(text, data)?.issue, text);
+  }
+});
+
+test("a partial payment only covers the open balance of a confirmed obligation", () => {
+  const data = sample();
+  data.payments.push({ id: "old", movementId: "bill", at, amount: "600.44", accountId: "wallet" });
+  const last = prepare(data, "pagué luz MP");
+  assert.ok(!("issue" in last));
+  assert.equal(last.amount, "0.01");
+  assert.ok("issue" in prepare(data, "pagué 0,02 de luz MP"));
+  data.payments[0]!.reversed = true;
+  const next = prepare(data, "pagué 0,02 de luz MP");
+  assert.ok(!("issue" in next));
+  assert.equal(next.pending, "600.43");
+  for (const change of [{ certainty: "estimated" }, { amount: null, certainty: "unknown" }, { excluded: true },
+    { kind: "income" }, { cancelled: true }, { currency: "USD" }, { period: "2026-04" },
+    { housing: { leaseId: "home", part: "service", joint: false, settledExternally: true } }] as const) {
+    data.movements = [{ ...bill, ...change }];
+    assert.ok("issue" in prepare(data, "pagué luz MP"));
+  }
+});
+
+test("a joint rent payment preserves the total, even when the partial amount is a single cent", () => {
+  const data = sample();
+  const housing = { leaseId: "home", joint: true } as const;
+  data.movements.push({ ...bill, id: "rent", label: "Casa", housing: { ...housing, part: "rent" } },
+    { ...bill, id: "fees", label: "Expensas", amount: "15.00", housing: { ...housing, part: "fee" } });
+  const draft = prepare(data, "pagué 0,01 de alquiler MP");
+  assert.ok(!("issue" in draft));
+  assert.ok(draft.rental);
+  assert.equal(draft.pending, "615.44");
+  assert.equal(draft.changes.movements, undefined);
+  assert.equal(draft.changes.payments?.length, 1);
+  assert.equal(draft.changes.payments?.[0]?.movementId, "rent");
+  assert.ok("issue" in prepare(data, "pagué expensas MP"));
+});
+
+test("only the bill is payable, never individual credit card lines or a different card", () => {
+  const data = sample();
+  data.cards.push({ id: "card", label: "Principal", network: "visa" });
+  data.movements = [{ ...bill, kind: "statement", cardId: "card", label: "Resumen" },
+    { ...bill, id: "line", kind: "purchase", cardId: "card", label: "Café" }];
+  const payment = prepare(data, "Pagué la tarjeta Visa con MP");
+  assert.ok(!("issue" in payment));
+  assert.equal(payment.changes.payments?.[0]?.movementId, "bill");
+  assert.ok("issue" in prepare(data, "pagué café MP"));
+  assert.ok("issue" in prepare(data, "pagué Mastercard con MP"));
+});

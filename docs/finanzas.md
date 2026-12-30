@@ -28,7 +28,15 @@ En **Ajustes → Gastos por Telegram**, creá un bot exclusivo con [BotFather](h
 
 Probá con `2500 merienda MP` o `dos mil quinientos merienda efectivo`. Se acepta una cuenta activa en la misma moneda, por su nombre o alias. Si omitís la cuenta se usa tu predeterminada de gastos cuando corresponde. Se aplican tus propias reglas de categorías. Revisá el importe, la fecha y el detalle. **Guardar** registra un gasto pagado con la fecha del mensaje en Argentina. **Cancelar** descarta el borrador. Si la respuesta tarda, revisá los movimientos antes de repetir la carga.
 
-Telegram recibe lo que escribís. Evitá enviar datos bancarios, recibos o claves. **Desconectar bot** corta el acceso al libro y mantiene los movimientos confirmados. El historial del chat se gestiona en Telegram.
+#### Registrar un pago que ya hiciste
+
+Con el teléfono verificado, escribí `Ya pagué la luz con MP` para saldar un pendiente. Usá `Pagué 5000 de luz MP` para abonar una parte. Si el importe es menor al saldo, el resto sigue pendiente. El bot busca en el período financiero vigente. Para otro mes, escribí por ejemplo `Pagué gas de 11/2026 MP`. La fecha del pago sigue siendo la del mensaje en Argentina.
+
+También podés usar `Pagué el alquiler con MP` para la liquidación conjunta o `Pagué Visa con MP` para el resumen. Si enviás una foto de un ticket con total legible, poné `Pagué luz MP` en el pie y omití el importe. El chat muestra el período, el importe y, si corresponde, cuánto queda pendiente. **Registrar pago** aplica el pago al compromiso existente. **Cancelar** descarta la propuesta. El bot registra lo que ya pagaste, sin operar con tu banco.
+
+La cuenta de origen debe estar activa y usar la moneda del pendiente. Se asumen pesos si omitís la moneda en el mensaje de texto. Para dólares, agregá `USD`. Si el importe del compromiso aún es estimado, el saldo bancario ya incluye el pago o querés corregir el total, usá **Compromisos** en Salarivo. Si hay varias coincidencias, indicá el nombre completo o elegí el compromiso en la web. Si no hay coincidencias, el bot evita crear un gasto nuevo. Para cargar uno nuevo, omití «pagué» y escribí el importe, detalle y cuenta.
+
+Telegram recibe lo que escribís y las respuestas del bot. Evitá enviar datos bancarios, recibos de sueldo o claves. **Desconectar bot** corta el acceso al libro y mantiene los movimientos confirmados. El historial del chat se gestiona en Telegram.
 
 #### Tu número y las fotos de tickets
 

@@ -77,6 +77,8 @@ export async function telegramChecks({ browser, visit, click, change, panel, lay
   await browser.evaluate('window.__telegram.options = {phone:"verified"}');
   await click('Verificar conexión');
   await browser.waitFor(page + '.innerText.includes("Teléfono verificado")');
+  assert.match(await browser.evaluate(page + '.innerText'), /Ya pagué la luz con MP/);
+  assert.match(await browser.evaluate(page + '.innerText'), /Registrar pago/);
   await click('Configurar fotos');
   await browser.waitFor(photoField);
   assert.equal(await browser.evaluate(photoField + '.type'), 'password');

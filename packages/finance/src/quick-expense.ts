@@ -91,20 +91,51 @@ function source(parts: string[], data: Book, currency: Currency) {
 }
 
 // Treat a chat line as untrusted. Never include rejected fragments in a diagnostic.
-function unsafe(input: string) {
+function unsafe(input: string, payment: boolean) {
   const plain = fold(input);
   return /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]|@|:\/\/|www\.|\p{L}[\p{L}\d-]*\.\p{L}{2,}/u.test(plain)
     || /\p{Nd}{10}/u.test(plain.replace(/[\s\p{P}\p{S}]/gu, ''))
     || /\b(?:cvv2?|cvc2?|pin|clave|contrasena|password|token|passcode|cbu|cvu|cuit|cuil|dni|iban|pan\s+de\s+tarjeta|codigo\s+de\s+seguridad)\b/.test(plain)
-    || /\b(?:tarjeta\w*|visa|master\s*card|amex|american express|maestro|cabal|credito|cuotas?|transfer\w*|ingreso|reintegro)\b/.test(plain);
+    || /\b(?:transfer\w*|ingreso|reintegro)\b/.test(plain)
+    || !payment && /\b(?:tarjeta\w*|visa|master\s*card|amex|american express|maestro|cabal|credito|cuotas?)\b/.test(plain);
 }
 
 /** A draft for the expense form. Only the user can confirm the account and payment. */
 export function parseQuickExpense(text: string, data: Book): QuickExpense {
+  return parseLine(text, data, false);
+}
+
+// A payment can omit the amount. Only an unambiguous obligation can supply it.
+// Never retry a rejected payment as a new expense.
+const paidPrefix = /^(?:(?:hoy\s+)?(?:ya\s+)?(?:(?:lo|la)\s+)?(?:pagu[eé]|abon[eé])|\/pago|pago)(?=[\s,:]|$)[,:]?\s*/iu;
+export function parseQuickPayment(text: string, data: Book, photoCurrency?: Currency): (QuickExpense & { period?: string }) | undefined {
+  const input = text.normalize('NFKC');
+  const invalid = { amount:'', label:'', currency:'ARS' as const, issue:'Indicá un solo pendiente, por ejemplo, ya pagué la luz con MP.' };
+  if (!paidPrefix.test(input)) return /\b(?:pague|abone)\b/.test(fold(input)) ? invalid : undefined;
+  if (text.length > 320 || input.length > 320 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(input)) return invalid;
+  let period: string | undefined;
+  const detail = input.replace(paidPrefix, '').replace(/(?:^|\s)(?:de\s+)?(0[1-9]|1[0-2])\/([1-9]\d{3})(?=\s|[.,]?$)/iu,
+    (_, month, year) => { period = year + '-' + month; return ' '; });
+  if (/\bcuotas?\s+(?:n[º°o.]?\s*)?\d/i.test(detail)) {
+    return { ...invalid, issue:'Para distinguir el importe del número de cuota, escribí «pagué 5000 de cuota con MP» o indicá solo el período con MM/AAAA.' };
+  }
+  const parsed = parseLine(photoCurrency ? photoCurrency + ' ' + detail : detail, data, true);
+  if (parsed.issue) return parsed;
+  const label = parsed.label.replace(/^(?:(?:de|del|el|la|las|los|en|por|factura de)\s+)+/i,'').trim();
+  if (!/\p{L}/u.test(label) || /^(?:de|el|la|las|los|con|por|del)$/i.test(label)
+      || /\b(?:con|desde|via|vía)\b/i.test(label)) return invalid;
+  if (parsed.accountId && /\b(?:tarjeta|visa|master\s*card|amex|american express|maestro|cabal|resumen|prestamo|cuota)\b/.test(fold(label))
+      && !/\b(?:con|desde|por|via)\s/.test(fold(detail))) {
+    return { ...invalid, issue:'Indicá la cuenta de origen con «con» o «desde». Por ejemplo, «pagué Visa con MP».' };
+  }
+  return { ...parsed, label, ...(period && {period}) };
+}
+
+function parseLine(text: string, data: Book, payment: boolean): QuickExpense {
   const invalid: QuickExpense = { amount:'', label:'', currency:'ARS', issue:'Escribí un solo importe positivo y una descripción breve.' };
   if (text.length > 320) return invalid;
   const input = text.normalize('NFKC');
-  if (input.length > 320 || unsafe(input)) return {
+  if (input.length > 320 || unsafe(input, payment)) return {
     ...invalid, issue:'Usá solo importe, descripción y medio de pago, sin enlaces, claves ni datos bancarios.',
   };
   const units = new Set<Currency>();
@@ -119,12 +150,19 @@ export function parseQuickExpense(text: string, data: Book): QuickExpense {
   if (parts.length > 32) return { ...invalid, currency };
   const normalized = parts.map(p => fold(p).replace(/[,;:]$/,''));
   const indexes = normalized.flatMap((w,i) => values.has(w) || /\d/.test(w) ? [i] : []);
-  if (!indexes.length || normalized.some(w=>/^(?:menos|millon|millones)$/.test(w))) return { ...invalid, currency };
-  const first = indexes[0]!, count = indexes[indexes.length-1]! - first + 1;
-  const amount = readValue(normalized.slice(first,first+count));
-  if (!amount || amount === '0.00') return { ...invalid, currency };
-  parts.splice(first,count);
+  if (normalized.some(w=>/^(?:menos|millon|millones)$/.test(w))) return { ...invalid, currency };
+  let amount = '';
+  if (indexes.length) {
+    const first = indexes[0]!, count = indexes[indexes.length-1]! - first + 1;
+    amount = readValue(normalized.slice(first,first+count)) ?? '';
+    if (!amount || amount === '0.00') return { ...invalid, currency };
+    parts.splice(first,count);
+  } else if (!payment || input.includes('$')) return { ...invalid, currency };
   const selected = source(parts,data,currency);
+  if (payment) {
+    const label = parts.join(' ').trim();
+    return label.length > 160 ? invalid : { amount, currency, label, ...selected };
+  }
   const label = parts.join(' ').replace(/^(?:(?:agreg[aá]|carg[aá])\s+)?(?:(?:gast[eé]|pagu[eé]|consumo|gasto)\s+(?:de\s+)?)?(?:en\s+)?/i,'').trim();
   if (label.length > 160) return { ...invalid, currency };
   const category = data.categories.filter(c=>!c.archived && words(c.label) === words(label));

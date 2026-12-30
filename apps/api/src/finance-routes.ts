@@ -61,7 +61,7 @@ async function loadBook(client: PoolClient, userId: string, revision: number, in
 }
 
 // Both entry points share the revision lock, retry check and complete book validation.
-// The Telegram writer only creates manual expenses and never loads the payroll context.
+// Telegram records manual expenses and payments without loading payroll context.
 export async function saveBook(client: PoolClient, owner: string, command: FinanceCommand, includeContext: boolean) {
   const fingerprint = createHash("sha256").update(JSON.stringify(command)).digest("hex");
   await client.query("INSERT INTO finance_books(user_id) VALUES ($1) ON CONFLICT DO NOTHING", [owner]);

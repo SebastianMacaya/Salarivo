@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { financeSummary, type FinanceData } from "@salarivo/finance";
+import { addMonths, buenosAiresDate, financeSummary, financialPeriod, type FinanceData } from "@salarivo/finance";
 import type { LightMyRequestResponse } from "fastify";
 import { Pool } from "pg";
 
@@ -105,11 +105,11 @@ function buttons(response: LightMyRequestResponse) {
   return confirmation(preview);
 }
 
-function confirmation(preview: Outgoing) {
+function confirmation(preview: Outgoing, saveLabel = /guardar/i) {
   assert.equal(String(preview.chat_id), String(chatId));
   const [save, cancel] = preview.reply_markup?.inline_keyboard[0] ?? [];
   assert.ok(save && cancel);
-  assert.match(save.text, /guardar/i);
+  assert.match(save.text, saveLabel);
   assert.match(cancel.text, /cancelar/i);
   for (const button of [save, cancel]) {
     assert.ok(typeof button.callback_data === "string" && Buffer.byteLength(button.callback_data) <= 64);
@@ -331,6 +331,10 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
       assert.equal((await webhook(message(23, code))).statusCode, 200);
       const connected = { status: "connected", username: bot.username, photos: false, activationPending: false, ticketAi: false };
       assert.deepEqual(await owner.status(), { ...connected, phone: "unset" });
+      let update = 24;
+      const unverified = (await webhook(message(update++, "Ya pagué la luz con MP"))).json();
+      assert.match(unverified.text, /verificar/i);
+      assert.equal(unverified.reply_markup, undefined);
       assert.equal((await owner.post({ action: "ticketAi", enabled: true })).statusCode, 409);
       const activation = await owner.post({ action: "photos", token: telegram.token });
       assert.equal(activation.statusCode, 200);
@@ -340,14 +344,14 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
       const credential = async () => (await pool.query(
         "SELECT photo_token,phone_hash,phone_verified_at FROM finance_telegram WHERE user_id=$1", [owner.id])).rows[0];
       assert.deepEqual(await credential(), { photo_token: null, phone_hash: null, phone_verified_at: null });
-      const request = await webhook(message(24, "/verificar"));
+      const request = await webhook(message(update++, "/verificar"));
       assert.equal(request.statusCode, 200);
       assert.ok(request.json().reply_markup.keyboard.flat().some((b: { request_contact?: boolean }) => b.request_contact));
-      await ignored(contact(25, stranger, stranger));
-      await webhook(contact(26, stranger));
+      await ignored(contact(update++, stranger, stranger));
+      await webhook(contact(update++, stranger));
       assert.deepEqual(await owner.status(), pending);
       assert.equal((await credential()).photo_token, null);
-      const verified = await webhook(contact(27, chatId));
+      const verified = await webhook(contact(update++, chatId));
       assert.equal(verified.statusCode, 200);
       assert.ok(!verified.body.includes(phone));
       assert.deepEqual(await owner.status(), { ...connected, photos: true, phone: "verified" });
@@ -355,7 +359,7 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
       assert.ok(protectedRow.phone_verified_at);
       assert.ok(Buffer.isBuffer(protectedRow.phone_hash) && !protectedRow.phone_hash.includes(phone.slice(1)));
       assert.ok(Buffer.isBuffer(protectedRow.photo_token) && !protectedRow.photo_token.includes(telegram.token));
-      await ignored(photo(28, stranger));
+      await ignored(photo(update++, stranger));
       assert.equal(telegram.calls.includes("getFile"), false);
 
       async function outgoing(index: number) {
@@ -368,7 +372,7 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
       // Hold OCR open. The webhook must acknowledge delivery before this read can finish.
       const gate = Promise.withResolvers<void>();
       telegram.reader.gate = gate.promise;
-      const first = photo(29);
+      const first = photo(update++);
       let acknowledged = false;
       const delivery = webhook(first).then(response => {
         acknowledged = response.statusCode === 200;
@@ -384,18 +388,18 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
       }
       const cancelledPhoto = confirmation(await outgoing(0));
       assert.equal(telegram.calls.filter(m => m === "download").length, 1);
-      await webhook(callback(30, cancelledPhoto.cancel));
-      assert.equal((await webhook(callback(31, cancelledPhoto.save))).json().method, "answerCallbackQuery");
+      await webhook(callback(update++, cancelledPhoto.cancel));
+      assert.equal((await webhook(callback(update++, cancelledPhoto.save))).json().method, "answerCallbackQuery");
       assert.equal((await owner.book()).revision, 3);
 
-      assert.equal((await webhook(photo(32))).statusCode, 200);
+      assert.equal((await webhook(photo(update++))).statusCode, 200);
       const preview = await outgoing(1);
       assert.match(preview.text, /23[,.]48/);
       const selection = confirmation(preview);
-      await ignored(callback(33, selection.save, stranger));
+      await ignored(callback(update++, selection.save, stranger));
       assert.equal((await owner.book()).revision, 3);
-      assert.equal((await webhook(callback(34, selection.save))).json().method, "editMessageText");
-      assert.equal((await webhook(callback(35, selection.save))).json().method, "answerCallbackQuery");
+      assert.equal((await webhook(callback(update++, selection.save))).json().method, "editMessageText");
+      assert.equal((await webhook(callback(update++, selection.save))).json().method, "answerCallbackQuery");
       const after = await owner.book();
       assert.equal(after.revision, 4);
       assert.equal(after.movements.length, 2);
@@ -411,7 +415,7 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
       assert.equal((await other.book()).revision, 0);
 
       telegram.reader.fail = true;
-      assert.equal((await webhook(photo(36))).statusCode, 200);
+      assert.equal((await webhook(photo(update++))).statusCode, 200);
       const failed = await outgoing(2);
       assert.ok(failed.text && !failed.reply_markup?.inline_keyboard?.length);
       assert.equal(telegram.reader.reads, 3);
@@ -435,34 +439,131 @@ test("only the paired private chat can confirm a Telegram expense once", { timeo
       for (const sensitive of [telegram.token, telegram.secret, phone.slice(1), file.file_id, filePath, "synthetic-ocr-error"]) {
         assert.ok(!persisted.includes(sensitive));
       }
+
+      await t.test("text and photo settle only the owner's pending movements, once per confirmation", async () => {
+        const period = financialPeriod(buenosAiresDate());
+        const previous = addMonths(period, -1);
+        const due = (label: string, amount: string) => ({
+          id: randomUUID(), label, amount, kind: "expense", currency: "ARS", certainty: "confirmed", period,
+        });
+        const leaseId = randomUUID();
+        const light = { ...due("Luz", "123.48"), housing: { leaseId, part: "service", joint: false } };
+        const rent = { ...due("Alquiler", "200.00"), housing: { leaseId, part: "rent", joint: true } };
+        const fees = { ...due("Expensas", "40.00"), housing: { leaseId, part: "fee", joint: true } };
+        const gas = { ...due("Gas", "18.95"), period: previous };
+        async function seedBook(user: typeof owner, revision: number, changes: object) {
+          const result = await server.inject({ method: "POST", url: bookUrl, headers: user.headers,
+            payload: { requestId: randomUUID(), revision, changes } });
+          assert.equal(result.statusCode, 200);
+          return user.book();
+        }
+        const isolated = await seedBook(other, 0, { movements: [due("Luz", "998.27")] });
+        const seeded = await seedBook(owner, after.revision, {
+          leases: [{ id: leaseId, label: "Casa QA", currency: "ARS", currentAmount: rent.amount,
+            basePeriod: period, status: "active", estimated: false, index: "manual" }],
+          movements: [light, rent, fees, gas, due("Gas", "28.95"), due("Internet", "15.00"), due("Internet", "20.00")],
+        });
+        async function previewPayment(text: string, amount: RegExp) {
+          const response = await webhook(message(update++, text));
+          assert.equal(response.statusCode, 200);
+          const draft = response.json();
+          assert.equal(draft.method, "sendMessage");
+          assert.match(draft.text, amount);
+          assert.doesNotMatch(draft.text, /998[,.]27|Billetera QA|Casa QA/);
+          return confirmation(draft, /registrar pago/i);
+        }
+        async function rejectPayment(text: string) {
+          const response = await webhook(message(update++, text));
+          assert.equal(response.statusCode, 200);
+          const rejected = response.json();
+          assert.equal(rejected.method, "sendMessage");
+          assert.equal(rejected.reply_markup, undefined);
+        }
+        const full = "Ya pagué la luz con MP";
+        await ignored(message(update++, full, stranger));
+        await rejectPayment("Pagué internet MP");
+        await rejectPayment("Pagué 200 de luz MP");
+        const cancelled = await previewPayment(full, /123[,.]48/);
+        await webhook(callback(update++, cancelled.cancel));
+        assert.equal((await webhook(callback(update++, cancelled.save))).json().method, "answerCallbackQuery");
+        const stale = await previewPayment(full, /123[,.]48/);
+        const partial = await previewPayment("Pagué 100 de luz MP", /100[,.]00/);
+        await ignored(callback(update++, partial.save, stranger));
+        assert.equal((await owner.book()).revision, seeded.revision);
+        assert.equal((await webhook(callback(update++, partial.save))).json().method, "editMessageText");
+        assert.equal((await webhook(callback(update++, partial.save))).json().method, "answerCallbackQuery");
+        await webhook(callback(update++, stale.save));
+        const part = await owner.book();
+        assert.equal(part.revision, seeded.revision + 1);
+        assert.deepEqual(part.movements, seeded.movements);
+        assert.equal(part.payments.length, seeded.payments.length + 1);
+        assert.deepEqual(part.payments.filter(p => p.movementId === light.id).map(p => [p.accountId, p.amount]), [[accountId, "100.00"]]);
+        assert.equal(financeSummary(part, period).allItems.find(m => m.id === light.id)?.remaining, "23.48");
+
+        telegram.reader.fail = false;
+        const ticket = photo(update++);
+        ticket.message.caption = "Pagué luz MP";
+        const index = telegram.sent.length;
+        assert.equal((await webhook(ticket)).statusCode, 200);
+        const read = await outgoing(index);
+        assert.match(read.text, /23[,.]48/);
+        const receipt = confirmation(read, /registrar pago/i);
+        assert.equal((await owner.book()).revision, part.revision);
+        await webhook(callback(update++, receipt.save));
+        const settled = await owner.book();
+        assert.equal(settled.revision, part.revision + 1);
+        assert.equal(financeSummary(settled, period).allItems.find(m => m.id === light.id)?.status, "paid");
+        await rejectPayment(full);
+        await rejectPayment("Pagué 123,48 de luz MP");
+
+        const oldBill = await previewPayment("Pagué gas de " + previous.split("-").reverse().join("/") + " MP", /18[,.]95/);
+        await webhook(callback(update++, oldBill.save));
+        const joint = await previewPayment("Ya pagué el alquiler con MP", /240[,.]00/);
+        await webhook(callback(update++, joint.save));
+        const paid = await owner.book();
+        assert.equal(paid.revision, settled.revision + 2);
+        assert.deepEqual(paid.movements, seeded.movements);
+        assert.equal(paid.payments.length, seeded.payments.length + 5);
+        assert.equal(paid.payments.find(p => p.movementId === gas.id)?.amount, gas.amount);
+        const group = paid.payments.filter(p => p.rent);
+        assert.equal(group.length, 2);
+        assert.ok(group[0]?.groupId && group.every(p => p.groupId === group[0]!.groupId && p.accountId === accountId));
+        assert.equal(group.find(p => p.movementId === rent.id)?.amount, rent.amount);
+        assert.equal(group.find(p => p.movementId === fees.id)?.amount, fees.amount);
+        assert.equal(financeSummary(paid, period).ARS.available, financeSummary(seeded, period).ARS.available);
+        assert.equal((await other.book()).revision, isolated.revision);
+      });
+
+      const revisionBeforeExpiry = (await owner.book()).revision;
+      const downloads = telegram.calls.filter(m => m === "download").length;
       const disabled = await owner.post({ action: "disablePhotos" });
       assert.equal(disabled.statusCode, 200);
       assert.deepEqual(await owner.status(), { ...connected, phone: "verified" });
       const disabledRow = await credential();
       assert.equal(disabledRow.photo_token, null);
       assert.ok(disabledRow.phone_hash.equals(protectedRow.phone_hash));
-      await webhook(photo(37));
-      assert.equal(telegram.calls.filter(m => m === "download").length, 3);
+      await webhook(photo(update++));
+      assert.equal(telegram.calls.filter(m => m === "download").length, downloads);
       // Contact protection must survive disabling photos, including an already open text draft.
-      const beforeExpiry = buttons(await webhook(message(38, privateText)));
+      const beforeExpiry = buttons(await webhook(message(update++, privateText)));
       await pool.query("UPDATE finance_telegram SET phone_verified_at=now()-interval '31 days' WHERE user_id=$1", [owner.id]);
       assert.equal((await owner.status()).phone, "required");
-      const expired = await webhook(callback(39, beforeExpiry.save));
+      const expired = await webhook(callback(update++, beforeExpiry.save));
       assert.match(expired.json().text, /verificar/i);
-      assert.equal((await owner.book()).revision, 4);
-      await webhook(message(40, "/verificar"));
-      const changed = contact(41, chatId);
+      assert.equal((await owner.book()).revision, revisionBeforeExpiry);
+      await webhook(message(update++, "/verificar"));
+      const changed = contact(update++, chatId);
       changed.message.contact.phone_number = "+5491100000001";
       await webhook(changed);
       assert.equal((await owner.status()).phone, "required");
       assert.ok((await credential()).phone_hash.equals(protectedRow.phone_hash));
-      assert.equal((await webhook(message(42, privateText))).json().reply_markup, undefined);
-      await webhook(message(43, "/verificar"));
-      await webhook(contact(44, chatId));
+      assert.equal((await webhook(message(update++, privateText))).json().reply_markup, undefined);
+      await webhook(message(update++, "/verificar"));
+      await webhook(contact(update++, chatId));
       assert.deepEqual(await owner.status(), { ...connected, phone: "verified" });
-      const restored = buttons(await webhook(message(45, privateText)));
-      await webhook(callback(46, restored.cancel));
-      assert.equal((await owner.book()).revision, 4);
+      const restored = buttons(await webhook(message(update++, privateText)));
+      await webhook(callback(update++, restored.cancel));
+      assert.equal((await owner.book()).revision, revisionBeforeExpiry);
       assert.equal((await owner.post({ action: "disconnect" })).statusCode, 200);
       assert.equal(await credential(), undefined);
     });
