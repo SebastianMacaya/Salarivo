@@ -63,6 +63,10 @@ export function remunerationColumnLabel(sourceField?: string | null) {
   return 'Columna sin determinar';
 }
 
+export function isConformedMinimum(item: { normalizedConceptCode: string | null; rawDescription: string }) {
+  return item.normalizedConceptCode === 'BASIC_SALARY' && /\bsueldo\s+m[ií]nimo\s+conformado\b/i.test(item.rawDescription);
+}
+
 export type ProcessingRunDetail = ProcessingRun & {
   issues: ProcessingIssue[];
   comparisonPreview: ProcessingComparisonPreview | null;
@@ -108,6 +112,42 @@ export type ReprocessingBatch = {
   };
 };
 
+// La señal del campo y el control de completitud se conservan por separado en la corrida.
+// En el detalle representan una sola observación sobre el básico vigente.
+export function analysisForReview(
+  analysis: DocumentAnalysis,
+  settlement: { settlementType: string; basicAmount?: string | null } | null,
+  lineItems: ReadonlyArray<{ normalizedConceptCode: string | null; rawDescription: string }>,
+): DocumentAnalysis {
+  const basicIssues = analysis.issues.filter((issue) =>
+    issue.severity === 'WARNING' && issue.affectedFieldPath === 'settlement.basicAmount'
+    && ['BASIC_AMOUNT_MISSING', 'LABEL_OR_LAYOUT_NOT_RECOGNIZED', 'VALUE_NOT_INTERPRETABLE'].includes(issue.code));
+  if (!basicIssues.length) return analysis;
+
+  const unreadable = basicIssues.find((issue) => issue.code === 'VALUE_NOT_INTERPRETABLE');
+  const selected = unreadable ?? basicIssues[0];
+  const issues = analysis.issues.filter((issue) => !basicIssues.includes(issue));
+  if (!settlement?.basicAmount && (!settlement || settlement.settlementType === 'NORMAL' || unreadable)) {
+    const minimum = !unreadable && lineItems.some(isConformedMinimum);
+    const reason = unreadable
+      ? 'Detectamos el campo de sueldo básico, pero no pudimos leer su importe.'
+      : minimum
+        ? 'El recibo informa un sueldo mínimo conformado. El básico contractual queda en blanco.'
+        : 'No identificamos el sueldo básico.';
+    issues.push({
+      ...selected,
+      severity: minimum ? 'INFO' : selected.severity,
+      recoverable: basicIssues.some((issue) => issue.recoverable),
+      message: `${reason} Completá el sueldo básico en «Campos detectados» sólo si figura por separado en el recibo.`,
+    });
+  }
+  return {
+    ...analysis,
+    status: analysis.status === 'COMPLETED_WITH_WARNINGS' && !issues.length ? 'COMPLETED' : analysis.status,
+    issues,
+  };
+}
+
 export function analysisPresentation(analysis: DocumentAnalysis) {
   if (analysis.reprocess.inProgress || ['RUNNING', 'PROCESSING'].includes(analysis.status)) {
     if (!analysis.activeRunId) {
@@ -149,6 +189,11 @@ export function analysisPresentation(analysis: DocumentAnalysis) {
   }
   if (analysis.reprocess.latestOutcome === 'UNCHANGED') {
     return { tone: 'ready', title: 'Análisis actualizado', body: 'La versión nueva no cambió los datos útiles; conservamos el resultado activo.' };
+  }
+  const onlyIssue = analysis.issues.length === 1 ? analysis.issues[0] : null;
+  if (onlyIssue?.severity === 'INFO' && onlyIssue.affectedFieldPath === 'settlement.basicAmount'
+    && ['COMPLETED', 'COMPLETED_WITH_WARNINGS'].includes(analysis.status)) {
+    return { tone: 'ready', title: 'Recibo analizado', body: '' };
   }
   if (analysis.status === 'COMPLETED_WITH_WARNINGS' || analysis.issues.length) {
     return { tone: 'warning', title: 'Análisis con observaciones', body: 'El recibo se puede usar, pero algunos datos no pudieron identificarse.' };

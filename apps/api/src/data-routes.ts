@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { inheritDocumentCountries } from "./jurisdiction-routes.ts";
 import { reviewTerminationSalary } from "./termination-calculator.ts";
+import { normalizeTerminationEarnings } from "./termination-earnings.ts";
 import { Readable } from "node:stream";
 import {
   EmployerResolutionError,
@@ -2804,22 +2805,33 @@ export async function registerDataRoutes(app: FastifyInstance, options: Register
       ) : { rows: [] as Record<string, unknown>[] };
       const manualValues = new Map(manual.rows.map((row) => [String(row.field_path), row]));
       const effectiveSettlement = settlement.rows[0] ?? {};
-      const terminationReview = settlement.rows.length ? reviewTerminationSalary({
+      const terminationTotals = {
         settlementType: String(effectiveSettlement.settlement_type),
         grossAmount: value(effectiveSettlement, "gross_amount"),
         remunerativeAmount: value(effectiveSettlement, "remunerative_amount"),
         nonRemunerativeAmount: value(effectiveSettlement, "non_remunerative_amount"),
-        earnings: lineItems.rows
-          .filter((item) => item.settlement_id === effectiveSettlement.id && item.item_type === "EARNING")
-          .map((item) => ({
-            code: value(item, "normalized_concept_code") ?? "UNKNOWN",
-            amount: String(item.amount),
-            isRecurring: item.is_recurring === true,
-            lineItemId: String(item.id),
-            sourceField: ["settlement.remunerativeAmount", "settlement.nonRemunerativeAmount"].includes(item.source_field)
-              ? item.source_field : null,
-          })),
-      }) : [];
+      };
+      const sourceEarnings = lineItems.rows
+        .filter((item) => item.settlement_id === effectiveSettlement.id && item.item_type === "EARNING")
+        .map((item) => ({
+          code: value(item, "normalized_concept_code") ?? "UNKNOWN",
+          amount: String(item.amount),
+          currencyCode: String(item.currency_code),
+          isRecurring: typeof item.is_recurring === "boolean" ? item.is_recurring : null,
+          lineItemId: String(item.id),
+          sourceDescription: String(item.raw_description),
+          sourceField: ["settlement.remunerativeAmount", "settlement.nonRemunerativeAmount"].includes(item.source_field)
+            ? String(item.source_field) : null,
+        }));
+      const earnings = normalizeTerminationEarnings({
+        ...terminationTotals, currencyCode: String(effectiveSettlement.currency_code),
+        totalsBalance: effectiveSettlement.totals_balance === true,
+        deductionsMatchTotal: effectiveSettlement.deductions_match_total === true,
+        earnings: sourceEarnings,
+      });
+      const terminationCodes = new Map(earnings.flatMap((item, index) =>
+        item.code === sourceEarnings[index]!.code ? [] : [[item.lineItemId, item.code] as const]));
+      const terminationReview = settlement.rows.length ? reviewTerminationSalary({ ...terminationTotals, earnings }) : [];
       const componentReviewRequired = (effectiveSettlement.remunerative_amount !== null
         && effectiveSettlement.remunerative_amount !== undefined)
         || (effectiveSettlement.non_remunerative_amount !== null
@@ -2962,6 +2974,7 @@ export async function registerDataRoutes(app: FastifyInstance, options: Register
           itemOrdinal: Number(item.item_ordinal),
           rawDescription: String(item.raw_description),
           normalizedConceptCode: value(item, "normalized_concept_code"),
+          terminationConceptCode: terminationCodes.get(String(item.id)),
           amount: String(item.amount),
           currencyCode: String(item.currency_code),
           itemType: String(item.item_type),

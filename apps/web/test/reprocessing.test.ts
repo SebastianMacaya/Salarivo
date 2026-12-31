@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  analysisForReview,
   analysisPresentation,
   batchIsActive,
   batchResolved,
@@ -35,6 +36,60 @@ test('prioriza una mejora disponible sobre el PROMOTED histórico del backfill',
     reprocess: { available: true, inProgress: false, latestOutcome: 'PROMOTED' },
   }));
   assert.equal(copy.title, 'Hay una mejora disponible');
+});
+
+const basicMissing = {
+  code: 'BASIC_AMOUNT_MISSING', severity: 'WARNING', affectedFieldPath: 'settlement.basicAmount', recoverable: true,
+};
+const noLabel = { ...basicMissing, code: 'LABEL_OR_LAYOUT_NOT_RECOGNIZED' };
+
+test('resume la ausencia del básico sin equipararlo al mínimo conformado ni alterar la corrida', () => {
+  const raw = analysis({ status: 'COMPLETED_WITH_WARNINGS', issues: [basicMissing, noLabel] });
+  const review = analysisForReview(raw, { settlementType: 'NORMAL', basicAmount: null }, [
+    { normalizedConceptCode: 'BASIC_SALARY', rawDescription: 'CCT Sueldo Mínimo Conformado' },
+  ]);
+  assert.equal(review.issues.length, 1);
+  assert.match(issueLabel(review.issues[0]), /mínimo conformado/);
+  assert.match(issueLabel(review.issues[0]), /sólo si figura por separado/);
+  assert.equal(analysisPresentation(review).title, 'Recibo analizado');
+  assert.equal(review.issues[0].severity, 'INFO');
+  const missing = analysisForReview(raw, { settlementType: 'NORMAL' }, []);
+  assert.equal(analysisPresentation(missing).title, 'Análisis con observaciones');
+  assert.equal(missing.issues.length, 1);
+  assert.equal(review.reprocess.available, false);
+  assert.deepEqual(raw.issues, [basicMissing, noLabel]);
+});
+
+test('omite el básico ausente en liquidaciones especiales y respeta un importe ya corregido', () => {
+  const raw = analysis({ status: 'COMPLETED_WITH_WARNINGS', issues: [noLabel, basicMissing] });
+  for (const settlement of [
+    { settlementType: 'SAC' }, { settlementType: 'BONO' }, { settlementType: 'VACACIONES' },
+    { settlementType: 'NORMAL', basicAmount: '123.45' },
+  ]) {
+    const review = analysisForReview(raw, settlement, []);
+    assert.deepEqual(review.issues, []);
+    assert.equal(analysisPresentation(review).title, 'Análisis completo');
+  }
+  assert.equal(analysisForReview(raw, null, []).issues.length, 1);
+});
+
+test('preserva valores ilegibles, otros motivos, errores y la acción de mejora habilitada por la API', () => {
+  const unreadable = { ...basicMissing, code: 'VALUE_NOT_INTERPRETABLE', recoverable: false };
+  const gross = { ...noLabel, affectedFieldPath: 'settlement.grossAmount' };
+  const conflict = { ...basicMissing, code: 'OCR_CONFLICT', severity: 'ERROR' };
+  const raw = analysis({
+    status: 'REVIEW_REQUIRED', issues: [basicMissing, gross, unreadable, conflict],
+    reprocess: { available: true, inProgress: false, latestOutcome: null },
+  });
+  for (const settlementType of ['NORMAL', 'BONO']) {
+    const review = analysisForReview(raw, { settlementType }, []);
+    assert.equal(review.status, 'REVIEW_REQUIRED');
+    assert.deepEqual(review.issues.slice(0, 2), [gross, conflict]);
+    assert.equal(review.issues.length, 3);
+    assert.match(issueLabel(review.issues[2]), /no pudimos leer su importe/);
+    assert.equal(review.issues[2].recoverable, true);
+    assert.equal(analysisPresentation(review).title, 'Hay una mejora disponible');
+  }
 });
 
 test('distingue procesamiento, revisión, fallo, sin cambios y análisis parcial', () => {

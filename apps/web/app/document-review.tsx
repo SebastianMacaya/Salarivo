@@ -9,8 +9,10 @@ import { documentStatusLabel, earningLabels, periodLabel, settlementTypeLabel, t
 import { MoneyValue, PercentageValue, PrivacyToggle, SensitiveValue, usePrivacyMode } from './privacy-mode';
 import { MONEY_MASK, PERCENTAGE_MASK, isMonetaryField, isSalaryPercentageField } from './privacy-mode-state';
 import {
+  analysisForReview,
   analysisPresentation,
   compatiblePromotionLabel,
+  isConformedMinimum,
   issueLabel,
   remunerationColumnLabel,
   runNeedsDecision,
@@ -76,6 +78,7 @@ export type DocumentDetail = {
     itemOrdinal: number;
     itemType: string;
     normalizedConceptCode: string | null;
+    terminationConceptCode?: string | null;
     rawDescription: string;
     sourcePage: number | null;
     sourceField?: string | null;
@@ -175,10 +178,22 @@ function comparisonValue(preview: ProcessingComparisonPreview, fieldPath: string
 function comparisonLineItem(item: ProcessingComparisonLineItem | null) {
   if (!item) return 'No estaba';
   const classification = item.itemType === 'EARNING'
-    ? earningLabels[item.normalizedConceptCode ?? 'UNKNOWN'] ?? 'Otro concepto'
+    ? earningLabels[isConformedMinimum(item) ? 'MINIMUM_CONFORMED' : item.normalizedConceptCode ?? 'UNKNOWN'] ?? 'Otro concepto'
     : item.itemType === 'DEDUCTION' ? 'Descuento' : 'Otro concepto';
   const recurrence = item.isRecurring === true ? 'Recurrente' : item.isRecurring === false ? 'No recurrente' : 'Periodicidad sin determinar';
-  return <><SensitiveValue value={item.rawDescription} mask="Concepto salarial" /> · {classification} · {recurrence}{item.itemType === 'EARNING' && <> · {remunerationColumnLabel(item.sourceField)}</>} · <MoneyValue value={item.amount} currency={item.currencyCode} creditAware /></>;
+  return <><SensitiveValue value={item.rawDescription} mask="Concepto salarial" /> · {classification} · {recurrence}{item.itemType === 'EARNING' && <> · {remunerationColumnLabel(item.sourceField)}</>} · <MoneyValue value={item.amount} currency={item.currencyCode} creditAware={item.itemType === 'DEDUCTION'} /></>;
+}
+
+function earningDescription(item: DocumentDetail['lineItems'][number]) {
+  const code = item.terminationConceptCode;
+  if (code === 'HOLIDAY_PAY' || code === 'INSURANCE_DAY_PAY') {
+    const role = item.amount.startsWith('-') ? 'Descuento' : 'Pago';
+    return `${role} por ${code === 'HOLIDAY_PAY' ? 'feriado' : 'el Día del Seguro'}. Para la indemnización se toma la diferencia entre el pago y el descuento como importe variable.`;
+  }
+  if (code === 'ADDITIONAL') return 'Adicional de convenio. La simulación lo considera mensual.';
+  if (code === 'MINIMUM_CONFORMED' || isConformedMinimum(item)) return 'Sueldo mínimo conformado. Se conserva separado del básico contractual.';
+  if (!item.normalizedConceptCode && item.sourceField === 'settlement.nonRemunerativeAmount') return 'Haber no remunerativo.';
+  return (earningLabels[item.normalizedConceptCode ?? 'UNKNOWN'] ?? 'Concepto sin clasificar') + '.';
 }
 
 function handleReviewKey(event: KeyboardEvent<HTMLElement>, close: () => void) {
@@ -323,7 +338,7 @@ export function DocumentReview({
   const editingStale = editing && extractionRunChanged(editingRunId, currentRunId);
   const countryStale = countryDraft !== null && (countryDraft.runId !== currentRunId || countryDraft.expected !== (detail.countryCode ?? null));
   const missing = detail.extractedFields.filter((field) => field.source === 'MANUAL_REQUIRED' && !savedValue(field));
-  const analysis = detail.analysis;
+  const analysis = detail.analysis && analysisForReview(detail.analysis, detail.settlement, detail.lineItems);
   const confirmType = detail.processingStatus === 'NEEDS_TYPE_CONFIRMATION';
   const unsupported = detail.documentType === 'UNSUPPORTED' || detail.processingStatus === 'REJECTED_UNSUPPORTED';
   const classificationOnly = confirmType || unsupported;
@@ -533,9 +548,9 @@ export function DocumentReview({
               </div>
             </section>}
 
-            {(terminationReview.length > 0 || initialReview === 'termination') && <section ref={terminationReviewRef} tabIndex={-1} className={`${styles.callout} ${styles.terminationReview}`} aria-labelledby="termination-review-title">
-              <h3 id="termination-review-title">Observaciones para la indemnización</h3>
-              <p>Esta revisión es independiente de la mejora de lectura. Después de aplicarla, algunas observaciones pueden continuar.</p>
+            {(terminationReview.length > 0 || initialReview === 'termination') && <section ref={terminationReviewRef} tabIndex={-1} className={`${styles.callout} ${styles.terminationReview} ${terminationReview.length ? '' : styles.success}`} aria-labelledby="termination-review-title">
+              <h3 id="termination-review-title">{terminationReview.length ? 'Observaciones para la indemnización' : 'Conceptos sin observaciones'}</h3>
+              {terminationReview.length > 0 && <p>Estos puntos afectan la simulación. No cambian lo que cobraste.</p>}
               {selectedLineItem && <p>Concepto que abriste: <SensitiveValue value={selectedLineItem.rawDescription} mask="Concepto salarial" />. <button type="button" onClick={() => reviewConcept(selectedLineItem.id)}>Ver concepto</button></p>}
               {initialLineItemId && !selectedLineItem && <p>El concepto enlazado ya no está en el análisis actual. Revisá estas observaciones y volvé a calcular.</p>}
               {terminationReview.length > 0 ? <ul>{terminationReview.map((issue, index) => <li key={`${issue.code}-${index}`}>
@@ -548,16 +563,23 @@ export function DocumentReview({
                 <div>{issue.fieldPaths.flatMap((path) => {
                   const field = detail.extractedFields.find((candidate) => candidate.fieldPath === path);
                   return field ? <button key={path} type="button" disabled={busy} onClick={() => reviewField(field)}>Revisar {labels[path] ?? 'campo'}</button> : [];
-                })}{issue.lineItemIds.some((id) => detail.lineItems.some((item) => item.id === id)) && <button type="button" onClick={() => reviewConcept(issue.lineItemIds.find((id) => detail.lineItems.some((item) => item.id === id))!)}>Revisar conceptos afectados</button>}</div>
-              </li>)}</ul> : <p>No hay observaciones de conceptos en el análisis actual. Volvé al simulador y calculá nuevamente para revisar las condiciones del empleo y los demás recibos.</p>}
-              {terminationReview.some((issue) => issue.lineItemIds.length > 0) && <p>Los conceptos detectados se consultan aquí; todavía no se editan individualmente. Si la lectura del PDF es incorrecta, usá la opción de volver a analizar cuando esté disponible. También podés ingresar una remuneración bruta normal y habitual sólo para la simulación.</p>}
-              <p>Después de guardar una corrección o activar otro análisis, volvé a calcular la estimación.</p>
+                })}{issue.lineItemIds.flatMap((id) => {
+                  const item = detail.lineItems.find((candidate) => candidate.id === id);
+                  if (!item) return [];
+                  if (issue.fieldPaths.length > 0) return id === issue.lineItemIds[0]
+                    ? <button type="button" key={id} onClick={() => reviewConcept(id)}>Ver conceptos del recibo</button> : [];
+                  return <button type="button" key={id} onClick={() => reviewConcept(id)}>
+                    Revisar <SensitiveValue value={item.rawDescription} mask={`concepto ${item.itemOrdinal}`} /> · <MoneyValue value={item.amount} currency={item.currencyCode} />
+                  </button>;
+                })}</div>
+              </li>)}</ul> : <p>Volvé a calcular la indemnización para revisar las condiciones del empleo y los demás recibos.</p>}
+              {terminationReview.length > 0 && <p>Compará los importes con el PDF. Podés corregir los campos y volver a calcular, o ingresar un bruto habitual sólo para la simulación.</p>}
             </section>}
 
             {analysis && analysisCopy && !decisionRun && <section className={`${styles.analysis} ${styles[analysisCopy.tone]}`} aria-live="polite" aria-busy={analysis.reprocess.inProgress}>
               <div className={styles.analysisHead}><div><span aria-hidden="true">{analysisCopy.tone === 'ready' ? '✓' : analysisCopy.tone === 'danger' ? '!' : '↻'}</span><h3>{analysisCopy.title}</h3></div>{analysis.reprocess.inProgress && <span className={styles.pulse}>Procesando</span>}</div>
-              <p>{analysisCopy.body}</p>
-              {analysis.issues.length > 0 && <ul>{analysis.issues.map((issue) => <li key={issue.id ?? `${issue.code}-${issue.affectedFieldPath}`}>{issueLabel(issue)}{issue.recoverable && <small> Se puede volver a analizar.</small>}</li>)}</ul>}
+              {analysisCopy.body && <p>{analysisCopy.body}</p>}
+              {analysis.issues.length > 0 && <ul>{analysis.issues.map((issue) => <li key={issue.id ?? `${issue.code}-${issue.affectedFieldPath}`}>{issueLabel(issue)}</li>)}</ul>}
               {(analysis.reprocess.available || analysis.reprocess.retryAvailable || analysis.reprocess.inProgress) && <p className={styles.preserved}>{analysis.activeRunId ? 'Tu análisis activo no se pierde durante el reprocesamiento.' : 'El reintento crea una versión nueva sin borrar el historial técnico.'}</p>}
               {(analysis.reprocess.available || analysis.reprocess.retryAvailable) && <button type="button" disabled={busy || dirty || analysis.reprocess.inProgress} onClick={() => void run(() => onReprocess(analysis.reprocess.retryAvailable === true))}>{busy ? 'Iniciando…' : analysis.reprocess.retryAvailable ? 'Reintentar análisis' : 'Buscar mejora'}</button>}
             </section>}
@@ -601,6 +623,8 @@ export function DocumentReview({
                 const confidence = Number(field.confidence);
                 const percent = Math.round(confidence * 100);
                 const isEditable = editable.has(field.fieldPath);
+                const missingBasic = field.fieldPath === 'settlement.basicAmount' && !savedValue(field)
+                  && field.missingReason !== 'VALUE_NOT_INTERPRETABLE' && field.source !== 'MANUAL_REQUIRED';
                 const monetary = isMonetaryField(field.fieldPath);
                 const salaryPercentage = isSalaryPercentageField(field.fieldPath);
                 const editor = privacyEnabled && (monetary || salaryPercentage)
@@ -614,8 +638,8 @@ export function DocumentReview({
                   : <input disabled={!editing || !isEditable} type={field.fieldPath === 'settlement.payrollPeriod' ? 'month' : 'text'} inputMode={monetary ? 'decimal' : undefined} autoComplete="off" value={value} onChange={(event) => setDrafts((current) => ({ ...current, [field.fieldPath]: event.target.value }))} />;
                 return <article id={field.id ? `field-${field.id}` : `field-path-${field.fieldPath}`} tabIndex={-1} key={field.fieldPath} className={`${styles.field}${selectedEvidenceId === field.id || selectedReviewFieldPath === field.fieldPath ? ` ${styles.selectedField}` : ''}`} onMouseEnter={() => { if (field.id && field.pageNumber === page) setSelectedEvidenceId(field.id); }}>
                   <label><span>{labels[field.fieldPath] ?? field.fieldPath}</span>{editor}</label>
-                  <div className={styles.provenance}><span>{provenance(field)}</span>{!field.source.startsWith('MANUAL_') && Number.isFinite(percent) && confidence < .9 && <strong className={confidence < .7 ? styles.low : ''}>{confidence < .7 ? 'Confianza baja' : 'Confianza media'} · {percent}%</strong>}{field.pageNumber && <button type="button" onClick={() => showSource(field)}>Ver fuente · pág. {field.pageNumber}</button>}</div>
-                  {field.missingReason && <small>{missingReasons[field.missingReason]}</small>}
+                  <div className={styles.provenance}><span>{missingBasic ? 'Opcional si no figura por separado' : provenance(field)}</span>{!missingBasic && !field.correction && !field.source.startsWith('MANUAL_') && Number.isFinite(percent) && confidence < .9 && <strong className={confidence < .7 ? styles.low : ''}>{confidence < .7 ? 'Confianza baja' : 'Confianza media'} · {percent}%</strong>}{field.pageNumber && <button type="button" onClick={() => showSource(field)}>Ver fuente · pág. {field.pageNumber}</button>}</div>
+                  {field.missingReason && !savedValue(field) && !(missingBasic && field.missingReason === 'LABEL_OR_LAYOUT_NOT_RECOGNIZED') && <small>{missingReasons[field.missingReason]}</small>}
                   {(field.rawValue || field.correction) && (editing || field.correction) && <details><summary>Comparar con dato detectado</summary>{field.rawValue && <p>Texto fuente: <SensitiveValue value={field.rawValue} mask={monetary ? `${currencyCode} ${MONEY_MASK}` : salaryPercentage ? PERCENTAGE_MASK : 'Dato oculto'} /></p>}{field.correction && <><small>Interpretado: {monetary || salaryPercentage ? <SensitiveValue value={field.interpretedValue} missing="No disponible" mask={monetary ? `${currencyCode} ${MONEY_MASK}` : PERCENTAGE_MASK} /> : field.interpretedValue ?? 'No disponible'}</small><small>Corrección v{field.correction.version} · {timestampLabel(field.correction.correctedAt)}</small></>}</details>}
                 </article>;
               })}</div>
@@ -624,7 +648,16 @@ export function DocumentReview({
               {editing && <div className={styles.editActions}><button type="button" disabled={busy || editingStale || !editingRunId || !correctionsDirty || privacyBlocksSave || changes.some(({ value }) => !value.trim())} onClick={() => { if (!editingRunId || editingStale || privacyBlocksSave) return; void run(async () => { await onSave(changes, editingRunId); setDrafts({}); setEditingRunId(null); setEditing(false); }); }}>{busy ? 'Guardando…' : `Guardar ${changes.length || ''} cambio${changes.length === 1 ? '' : 's'}`}</button><button type="button" disabled={busy} onClick={() => { setDrafts({}); setEditingRunId(null); setEditing(false); }}>Cancelar</button></div>}
             </section>}
 
-            {detail.lineItems.length > 0 && <section className={styles.section}><p>Detalle</p><h3>Conceptos detectados</h3><ul className={styles.lineItems}>{detail.lineItems.map((item) => <li id={`line-item-${item.id}`} tabIndex={-1} key={item.id} className={selectedLineItemId === item.id ? styles.selectedField : undefined}><SensitiveValue value={item.rawDescription} mask="Concepto salarial" /><strong><MoneyValue value={item.amount} currency={item.currencyCode} creditAware /></strong>{item.itemType === 'EARNING' && <small>Clasificación automática: {earningLabels[item.normalizedConceptCode ?? ''] ?? 'Concepto sin clasificar'} · {remunerationColumnLabel(item.sourceField)}.</small>}{terminationReview.filter((issue) => issue.lineItemIds.includes(item.id)).map((issue, index) => <small key={`${issue.code}-${index}`}>{issue.explanation}</small>)}{item.sourcePage && <button type="button" onClick={() => { pendingMobileFocus.current = 'document'; setPage(item.sourcePage!); setSelectedEvidenceId(undefined); setMobileTab('document'); }}>Ver fuente · pág. {item.sourcePage}</button>}</li>)}</ul></section>}
+            {detail.lineItems.length > 0 && <section className={styles.section}><p>Detalle</p><h3>Conceptos detectados</h3>
+              <ul className={styles.lineItems}>{detail.lineItems.map((item) =>
+                <li id={`line-item-${item.id}`} tabIndex={-1} key={item.id} className={selectedLineItemId === item.id ? styles.selectedField : undefined}>
+                  <SensitiveValue value={item.rawDescription} mask="Concepto salarial" />
+                  <strong><MoneyValue value={item.amount} currency={item.currencyCode} creditAware={item.itemType === 'DEDUCTION'} /></strong>
+                  {item.itemType === 'EARNING' && <small>{earningDescription(item)} {remunerationColumnLabel(item.sourceField)}.</small>}
+                  {terminationReview.filter((issue) => issue.lineItemIds.includes(item.id)).map((issue, index) => <small key={`${issue.code}-${index}`}>{issue.explanation}</small>)}
+                  {item.sourcePage && <button type="button" onClick={() => { pendingMobileFocus.current = 'document'; setPage(item.sourcePage!); setSelectedEvidenceId(undefined); setMobileTab('document'); }}>Ver fuente · pág. {item.sourcePage}</button>}
+                </li>)}</ul>
+            </section>}
 
             {analysis && <details className={styles.timeline}>
               <summary>Historial técnico del análisis ({runTimeline.length})</summary>

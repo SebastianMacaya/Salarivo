@@ -296,6 +296,8 @@ export type SalaryCategory = (typeof salaryCategories)[number];
 
 export const earningLabels: Record<string, string> = {
   BASIC_SALARY: 'Sueldo básico', BASICO: 'Sueldo básico',
+  MINIMUM_CONFORMED: 'Sueldo mínimo conformado',
+  HOLIDAY_PAY: 'Feriado', INSURANCE_DAY_PAY: 'Día del Seguro',
   SENIORITY: 'Antigüedad', ANTIGUEDAD: 'Antigüedad',
   ATTENDANCE: 'Presentismo',
   ADDITIONAL: 'Adicional', ADICIONAL: 'Adicional',

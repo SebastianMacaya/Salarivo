@@ -4,7 +4,7 @@ import test from "node:test";
 import { Pool } from "pg";
 import type { LightMyRequestResponse } from "fastify";
 
-test("jurisdictions preserve legacy evidence, isolate owners and derive reproducible estimates", { timeout: 60_000 }, async () => {
+test("jurisdictions preserve legacy evidence, isolate owners and derive reproducible estimates", { timeout: 60_000 }, async (t) => {
   const databaseUrl = process.env.DATABASE_URL!;
   const admin = new Pool({ connectionString: databaseUrl });
   const client = await admin.connect();
@@ -121,8 +121,56 @@ test("jurisdictions preserve legacy evidence, isolate owners and derive reproduc
           randomUUID(), amount, money, randomUUID(), randomUUID(), JSON.stringify({ amount: "0.00", currencyCode: "ARS" }),
         ]);
       }
-      return { documentId, runId };
+      return { documentId, runId, settlementId };
     }
+    await t.test("document review and DOCUMENTS estimates agree on derived codes and preserve signed source rows", async () => {
+      const { documentId, settlementId } = await addSalary("AR", "2025-01", "2700.00");
+      await client.query(`UPDATE payroll_settlements SET issue_date='2025-01-31', payment_date='2025-01-31',
+        remunerative_amount=3020, non_remunerative_amount=0, gross_amount=3020, deductions_amount=0, net_amount=3020
+        WHERE id=$1 AND user_id=$2`, [settlementId, owner]);
+      const minimum = await client.query(`UPDATE payroll_line_items SET raw_description='CCT Sueldo Minimo Conformado',
+        source_field='settlement.remunerativeAmount' WHERE settlement_id=$1 AND user_id=$2 RETURNING id`, [settlementId, owner]);
+      const extras = [
+        { id: randomUUID(), label: "CCT Almuerzo", amount: "100.00", code: "ADDITIONAL" },
+        { id: randomUUID(), label: "CCT Incremento Horario", amount: "200.00", code: "ADDITIONAL" },
+        { id: randomUUID(), label: "Día Feriado", amount: "120.00", code: "HOLIDAY_PAY" },
+        { id: randomUUID(), label: "Desc. Feriado Pago", amount: "-100.00", code: "HOLIDAY_PAY" },
+      ];
+      for (const [index, item] of extras.entries()) {
+        await client.query(`INSERT INTO payroll_line_items(id,user_id,settlement_id,item_ordinal,raw_description,
+          normalized_concept_code,amount,currency_code,item_type,is_recurring,source_field)
+          VALUES ($1,$2,$3,$4,$5,'UNKNOWN',$6,'ARS','EARNING',NULL,'settlement.remunerativeAmount')`,
+        [item.id, owner, settlementId, index + 2, item.label, item.amount]);
+      }
+      const expected = [
+        { id: minimum.rows[0].id, amount: "2700.00", code: "MINIMUM_CONFORMED", original: "BASIC_SALARY" },
+        ...extras.map(item => ({ ...item, original: "UNKNOWN" })),
+      ];
+      const detail = await app!.inject({ method: "GET", url: `/api/v1/documents/${documentId}`, headers });
+      assert.equal(detail.statusCode, 200, detail.body);
+      const { lineItems, terminationReview } = detail.json().data;
+      assert.deepEqual(terminationReview, []);
+      const estimate = await app!.inject({ method: "POST", url: estimateUrl, headers,
+        payload: { terminationDate: "2025-02-15", salaryMode: "DOCUMENTS" } });
+      assert.equal(estimate.statusCode, 200, estimate.body);
+      const { salaryBase } = estimate.json().data;
+      assert.equal(salaryBase.source, "DOCUMENTS");
+      assert.equal(salaryBase.amount, "3020.00");
+      assert.equal(lineItems.length, expected.length);
+      assert.equal(salaryBase.trace.length, expected.length);
+      for (const [index, { id, code, original, amount }] of expected.entries()) {
+        const item = lineItems[index];
+        assert.equal(item.id, id);
+        assert.equal(item.normalizedConceptCode, original);
+        assert.equal(item.terminationConceptCode, code);
+        assert.equal(item.amount, amount);
+        const entry = salaryBase.trace[index];
+        assert.equal(entry.lineItemId, id);
+        assert.equal(entry.code, code);
+        assert.equal(entry.amount, amount);
+        assert.equal(entry.treatment, "INCLUDED");
+      }
+    });
     const eligible = await addSalary("AR", "2024-11", "900000.00");
     await addSalary("US", "2024-11", "1900000.00");
     await addSalary("AR", "2024-11", "2900000.00", "NEEDS_REVIEW");

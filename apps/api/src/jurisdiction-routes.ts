@@ -3,6 +3,7 @@ import { lockEmployerMutation, pool, withTransaction, type PoolClient } from "@s
 import { COUNTRIES, getCountry, suggestCountry } from "@salarivo/jurisdictions";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { calculateTerminationEstimate, TERMINATION_LEGAL_RULES, COLLECTIVE_AGREEMENT_VERSIONS, type TerminationEstimate, type TerminationOverrides, type TerminationSalarySettlement } from "./termination-calculator.ts";
+import { normalizeTerminationEarnings } from "./termination-earnings.ts";
 import type { ApiConfig } from "./config.ts";
 
 type Options = {
@@ -154,6 +155,8 @@ export async function registerJurisdictionRoutes(app: FastifyInstance, { require
             settlement.currency_code, to_char(settlement.payroll_period, 'YYYY-MM') AS payroll_period,
             settlement.settlement_type, settlement.is_recurring, settlement.basic_amount, settlement.gross_amount,
             settlement.remunerative_amount, settlement.non_remunerative_amount,
+            settlement.gross_amount - settlement.deductions_amount = settlement.net_amount AS totals_balance,
+            COALESCE(earnings.deductions_total, 0) = settlement.deductions_amount AS deductions_match_total,
             COALESCE(settlement.issue_date, settlement.payment_date)::text AS known_on,
             COALESCE(earnings.items, '[]'::jsonb) AS earnings
           FROM documents document JOIN extraction_runs run
@@ -161,11 +164,14 @@ export async function registerJurisdictionRoutes(app: FastifyInstance, { require
           JOIN payroll_settlements settlement ON settlement.extraction_run_id = run.id AND settlement.user_id = run.user_id
           LEFT JOIN LATERAL (SELECT jsonb_agg(jsonb_build_object('code', COALESCE(item.normalized_concept_code, 'UNKNOWN'),
               'lineItemId', item.id, 'sourceDescription', item.raw_description,
+              'currencyCode', item.currency_code,
               'sourceField', CASE WHEN item.source_field IN ('settlement.remunerativeAmount', 'settlement.nonRemunerativeAmount')
                 THEN item.source_field ELSE NULL END,
-              'amount', item.amount::text, 'isRecurring', item.is_recurring) ORDER BY item.item_ordinal) AS items
+              'amount', item.amount::text, 'isRecurring', item.is_recurring) ORDER BY item.item_ordinal)
+              FILTER (WHERE item.item_type = 'EARNING') AS items,
+              sum(item.amount) FILTER (WHERE item.item_type = 'DEDUCTION') AS deductions_total
             FROM payroll_line_items item WHERE item.user_id = settlement.user_id AND item.settlement_id = settlement.id
-              AND item.item_type = 'EARNING') earnings ON true
+              AND item.item_type IN ('EARNING', 'DEDUCTION')) earnings ON true
           WHERE document.user_id = $1 AND document.employment_id = $2 AND settlement.employment_id = $2
             AND document.deleted_at IS NULL AND document.security_status = 'CLEAN'
             AND document.document_type = 'PAYROLL' AND document.processing_status = 'COMPLETED'
@@ -183,9 +189,12 @@ export async function registerJurisdictionRoutes(app: FastifyInstance, { require
           currencyCode: salary.currency_code, payrollPeriod: salary.payroll_period, settlementType: salary.settlement_type,
           isRecurring: salary.is_recurring, basicAmount: salary.basic_amount, grossAmount: salary.gross_amount,
           remunerativeAmount: salary.remunerative_amount, nonRemunerativeAmount: salary.non_remunerative_amount,
-          knownOn: day(salary.known_on), earnings: salary.earnings.map((item: { lineItemId: string; code: string; amount: string; isRecurring: boolean | null; sourceField: string | null }) => ({
-            lineItemId: item.lineItemId, code: item.code, amount: item.amount, isRecurring: item.isRecurring, sourceField: item.sourceField,
-          })),
+          knownOn: day(salary.known_on), earnings: normalizeTerminationEarnings({
+            currencyCode: salary.currency_code, settlementType: salary.settlement_type,
+            grossAmount: salary.gross_amount, remunerativeAmount: salary.remunerative_amount,
+            nonRemunerativeAmount: salary.non_remunerative_amount, earnings: salary.earnings,
+            totalsBalance: salary.totals_balance === true, deductionsMatchTotal: salary.deductions_match_total === true,
+          }),
         }));
         let estimate: TerminationEstimate;
         try { estimate = calculateTerminationEstimate({

@@ -69,6 +69,22 @@ function installJurisdictionFixture(employment, reviewData, options) {
       const response = await priorFetch(input, init);
       const body = await response.json();
       const detail = body.data;
+      if (options.conformed) {
+        const entries = [
+          ['CCT Sueldo Mínimo Conformado', 'BASIC_SALARY', 'MINIMUM_CONFORMED', '1980000.00'],
+          ['Día Feriado', null, 'HOLIDAY_PAY', '120000.00'],
+          ['Desc. Feriado Pago', null, 'HOLIDAY_PAY', '-100000.00'],
+        ];
+        return ok({ ...detail, terminationReview: [], settlement: { ...detail.settlement, basicAmount: null },
+          extractedFields: detail.extractedFields.filter(field => field.fieldPath !== 'settlement.basicAmount'),
+          analysis: { ...detail.analysis, status: 'COMPLETED_WITH_WARNINGS', reprocess: { ...detail.analysis.reprocess, latestOutcome: null },
+            issues: ['LABEL_OR_LAYOUT_NOT_RECOGNIZED', 'BASIC_AMOUNT_MISSING'].map(code =>
+              ({ code, affectedFieldPath: 'settlement.basicAmount', severity: 'WARNING', recoverable: true })) },
+          lineItems: entries.map(([rawDescription, normalizedConceptCode, terminationConceptCode, amount], index) =>
+            ({ ...detail.lineItems[0], id: '00000000-0000-4000-8000-00000000006' + index, itemOrdinal: index + 1,
+              sourceField: 'settlement.remunerativeAmount', rawDescription, normalizedConceptCode, terminationConceptCode, amount })),
+        });
+      }
       return ok({ ...detail, payrollPeriod: reviewData.settlement.payrollPeriod, settlement: reviewData.settlement, terminationReview: reviewData.issues,
         extractedFields: [...detail.extractedFields.map(field => ({ ...field, effectiveValue: reviewData.settlement[field.fieldPath.replace('settlement.', '')] ?? field.effectiveValue })),
           { ...detail.extractedFields[3], id: '00000000-0000-4000-8000-000000000070', fieldPath: 'settlement.remunerativeAmount', effectiveValue: reviewData.settlement.remunerativeAmount }],
@@ -262,10 +278,18 @@ try {
     await visit(new URL(href).pathname + new URL(href).search, { review: true, private: false });
     await browser.waitFor('document.querySelector("#termination-review-title")');
     await browser.waitFor(`document.querySelector('dialog[aria-labelledby="review-title"]').textContent.includes(${JSON.stringify(sourceDescription)})`);
+    assert.ok(await browser.evaluate(`[...document.querySelectorAll('[aria-labelledby=termination-review-title] button')].some(b => b.textContent.includes(${JSON.stringify(sourceDescription)}))`));
     await click('Revisar Remunerativo');
     await browser.waitFor(`document.activeElement.closest('article')?.id === 'field-${id(70)}'`);
     assert.ok(await browser.evaluate(`document.querySelector('#field-${id(70)} input') !== null`));
     assert.ok(!await browser.evaluate('window.__salarivoFixture.calls.some(call => call.path.endsWith("/corrections") || call.path.endsWith("/original"))'));
+    await visit(new URL(href).pathname + new URL(href).search, { review: true, conformed: true, private: false });
+    await browser.waitFor('document.querySelector("dialog[aria-labelledby=review-title]")?.innerText.includes("Recibo analizado")');
+    const conformed = await browser.evaluate('document.querySelector("dialog[aria-labelledby=review-title]").innerText');
+    assert.equal(conformed.match(/El básico contractual queda en blanco/g)?.length, 1);
+    assert.ok(conformed.includes('Conceptos sin observaciones') && !conformed.includes('Crédito') && !conformed.includes('Análisis con observaciones'));
+    assert.ok(conformed.includes(money('-100000.00', 'ARS')) && conformed.includes('importe variable'));
+    await layout('termination-paired-earnings');
   }
   await visit(`/?section=termination&employmentId=${employment.id}`, { review: true, priorUsable: true });
   assert.equal(await browser.evaluate('document.querySelector("[name=monthlyRemuneration]").value'), reviewSettlement.remunerativeAmount, 'Suggest the latest receipt even when an earlier usable month has a different salary');

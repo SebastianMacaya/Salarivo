@@ -292,8 +292,9 @@ interface SalaryMonth {
   projected: boolean;
 }
 
-const FIXED_CODES = new Set(["BASIC_SALARY", "BASICO", "SENIORITY", "ANTIGUEDAD", "ATTENDANCE", "ADDITIONAL", "ADICIONAL"]);
+const FIXED_CODES = new Set(["BASIC_SALARY", "BASICO", "MINIMUM_CONFORMED", "SENIORITY", "ANTIGUEDAD", "ATTENDANCE", "ADDITIONAL", "ADICIONAL"]);
 const VARIABLE_CODES = new Set(["OVERTIME", "HORAS_EXTRA", "COMMISSION", "COMISION", "MONTHLY_BONUS"]);
+const PAIRED_VARIABLE_CODES = new Set(["HOLIDAY_PAY", "INSURANCE_DAY_PAY"]);
 const NON_REMUNERATIVE_CODES = new Set(["NON_REMUNERATIVE", "NO_REMUNERATIVO"]);
 const NON_MONTHLY_CODES = new Set(["SAC", "AGUINALDO", "VACATION", "VACACIONES", "ANNUAL_BONUS", "REIMBURSEMENT", "REINTEGRO", ...NON_REMUNERATIVE_CODES, "RETROACTIVE", "RETROACTIVO"]);
 
@@ -319,8 +320,39 @@ function isNonRemunerativeEarning(earning: NormalizedEarning & { sourceField?: s
   return earning.sourceField === "settlement.nonRemunerativeAmount" || NON_REMUNERATIVE_CODES.has(earning.code.toUpperCase());
 }
 
-function earningReviewCode(earning: NormalizedEarning & { sourceField?: string | null }): SalaryReviewCode | null {
+type ReviewSettlement = Pick<TerminationSalarySettlement,
+  "settlementType" | "earnings" | "grossAmount" | "remunerativeAmount" | "nonRemunerativeAmount">;
+
+/** A negative row may offset its own payment only within the same fully reconciled settlement. */
+export function reconciledVariablePairs(settlement: ReviewSettlement): Set<string> {
+  const pairs = new Set<string>();
+  const earnings = settlement.earnings ?? [];
+  if (settlement.settlementType !== "NORMAL" || !earnings.some(item => PAIRED_VARIABLE_CODES.has(item.code))) return pairs;
+  const remunerative = money(settlement.remunerativeAmount);
+  const nonRemunerative = money(settlement.nonRemunerativeAmount);
+  if (remunerative === null || nonRemunerative === null || remunerative + nonRemunerative !== money(settlement.grossAmount)) return pairs;
+  let withContributions = 0n;
+  let withoutContributions = 0n;
+  for (const item of earnings) {
+    if (item.sourceField === "settlement.nonRemunerativeAmount") withoutContributions += money(item.amount)!;
+    else if (item.sourceField === "settlement.remunerativeAmount" && !isNonRemunerativeEarning(item)) withContributions += money(item.amount)!;
+    else return pairs;
+  }
+  if (withContributions !== remunerative || withoutContributions !== nonRemunerative) return pairs;
+  for (const code of PAIRED_VARIABLE_CODES) {
+    const rows = earnings.filter(item => item.code === code);
+    if (rows.length !== 2 || rows.some(item => !item.lineItemId || item.sourceField !== "settlement.remunerativeAmount")
+      || rows[0]!.lineItemId === rows[1]!.lineItemId) continue;
+    const first = money(rows[0]!.amount)!;
+    const second = money(rows[1]!.amount)!;
+    if ((first < 0n || second < 0n) && first + second > 0n) pairs.add(code);
+  }
+  return pairs;
+}
+
+function earningReviewCode(earning: NormalizedEarning & { sourceField?: string | null }, pairs: Set<string>): SalaryReviewCode | null {
   const code = earning.code.toUpperCase();
+  if (pairs.has(earning.code)) return null;
   if ((money(earning.amount) ?? 0n) < 0n) return "NEGATIVE_EARNING";
   if (isNonRemunerativeEarning(earning)) return null;
   if (code === "BONUS" && earning.isRecurring !== true) return "AMBIGUOUS_BONUS";
@@ -329,8 +361,11 @@ function earningReviewCode(earning: NormalizedEarning & { sourceField?: string |
 }
 
 /** Data completeness only: shared by the estimator and the current source-receipt review. */
-export function reviewTerminationSalary(settlement: Pick<TerminationSalarySettlement,
-  "settlementType" | "earnings" | "grossAmount" | "remunerativeAmount" | "nonRemunerativeAmount">): TerminationSalaryReviewIssue[] {
+export function reviewTerminationSalary(settlement: ReviewSettlement): TerminationSalaryReviewIssue[] {
+  return reviewIssuesForSettlement(settlement, reconciledVariablePairs(settlement));
+}
+
+function reviewIssuesForSettlement(settlement: ReviewSettlement, pairs: Set<string>): TerminationSalaryReviewIssue[] {
   if (!["NORMAL", "HORAS_EXTRA", "OVERTIME", "COMISION", "COMMISSION"].includes(settlement.settlementType)) return [];
   const issues: TerminationSalaryReviewIssue[] = [];
   const add = (code: SalaryReviewCode, lineItemIds: string[] = []) => {
@@ -365,7 +400,7 @@ export function reviewTerminationSalary(settlement: Pick<TerminationSalarySettle
     };
   }
   for (const earning of earnings) {
-    const code = earningReviewCode(earning);
+    const code = earningReviewCode(earning, pairs);
     if (!code) continue;
     const issue = issues.find(issue => issue.code === code) ?? add(code);
     if (earning.lineItemId) issue.lineItemIds.push(earning.lineItemId);
@@ -413,7 +448,8 @@ function salaryMonths(input: TerminationInput, result: TerminationEstimate): Sal
     const nonRemunerative = money(settlement.nonRemunerativeAmount);
     const gross = money(settlement.grossAmount);
     const earnings = settlement.earnings ?? [];
-    const reviewIssues = reviewTerminationSalary(settlement);
+    const pairs = reconciledVariablePairs(settlement);
+    const reviewIssues = reviewIssuesForSettlement(settlement, pairs);
     const knownRemunerative = remunerative ?? (nonRemunerative === 0n ? gross : null);
     if (knownRemunerative !== null) month.remuneration += knownRemunerative;
     if (earnings.length === 0) {
@@ -437,7 +473,7 @@ function salaryMonths(input: TerminationInput, result: TerminationEstimate): Sal
     for (const earning of earnings) {
       const amount = money(earning.amount) ?? 0n;
       const code = earning.code.toUpperCase();
-      const issueCode = earningReviewCode(earning);
+      const issueCode = earningReviewCode(earning, pairs);
       if (!completeRemunerative || issueCode) {
         month.usable = false;
         const explanations = reviewIssues.filter(issue => ["MISSING_REMUNERATIVE_TOTAL", "UNASSIGNED_NON_REMUNERATIVE", "EARNINGS_TOTAL_MISMATCH"].includes(issue.code)).map(issue => issue.explanation);
@@ -447,9 +483,11 @@ function salaryMonths(input: TerminationInput, result: TerminationEstimate): Sal
         if (issueCode === "UNCLASSIFIED_EARNING") result.warnings.push("Hay conceptos cuya normalidad o habitualidad requiere confirmación.");
       } else if (isNonRemunerativeEarning(earning) || NON_MONTHLY_CODES.has(code)) {
         trace(code, amount, "EXCLUDED", "Concepto no mensual, no remunerativo o reintegro: excluido de la base por antigüedad.", earning.lineItemId);
-      } else if (VARIABLE_CODES.has(code) || (code === "BONUS" && earning.isRecurring === true)) {
+      } else if (pairs.has(code) || VARIABLE_CODES.has(code) || (code === "BONUS" && earning.isRecurring === true)) {
         month.variables.set(code, (month.variables.get(code) ?? 0n) + amount);
-        trace(code, amount, "INCLUDED", "Concepto variable remunerativo; su tratamiento se resuelve con la versión legal y la cobertura mensual.", earning.lineItemId);
+        trace(code, amount, "INCLUDED", pairs.has(code)
+          ? "Se toma como variable la diferencia entre el pago y su descuento en este recibo."
+          : "Concepto variable remunerativo sujeto a la versión legal y la cobertura mensual.", earning.lineItemId);
       } else if (FIXED_CODES.has(code) || earning.isRecurring === true) {
         month.fixed += amount;
         trace(code, amount, "INCLUDED", "Concepto remunerativo mensual recurrente incluido; la clasificación requiere revisión si no refleja el recibo.", earning.lineItemId);
@@ -551,9 +589,10 @@ function resolveSalary(input: TerminationInput, result: TerminationEstimate, mon
     for (const entry of result.salaryBase.trace) {
       if (!occurrences.has(entry.code) || entry.treatment !== "INCLUDED") continue;
       entry.treatment = habitualCodes.has(entry.code) ? "AVERAGED" : "EXCLUDED";
-      entry.explanation = habitualCodes.has(entry.code)
+      const pairedExplanation = PAIRED_VARIABLE_CODES.has(entry.code) ? entry.explanation + " " : "";
+      entry.explanation = pairedExplanation + (habitualCodes.has(entry.code)
         ? "Variable habitual: promedio de los últimos seis o doce meses, el más favorable (art. 245, Ley 27.802)."
-        : "No se acreditan seis meses de devengamiento de este variable en el último año; excluido bajo la versión 2026. Revisá la cobertura.";
+        : "No se acreditan seis meses de devengamiento de este variable en el último año; excluido bajo la versión 2026. Revisá la cobertura.");
     }
     if ([...occurrences].some(([, count]) => count < 6)) result.warnings.push("Algunos conceptos variables no acreditan seis meses de habitualidad y quedaron excluidos de antigüedad; completá o revisá los recibos.");
   }
@@ -581,7 +620,7 @@ export function calculateTerminationEstimate(input: TerminationInput,
     input.terminationDate, input.employment.subdivisionCode);
   const result: TerminationEstimate = {
     status: "UNAVAILABLE", currencyCode: input.employment.currencyCode, legalRuleVersion: rule,
-    calculationVersion: "termination-estimate-v3", confidence: "LOW", warnings: [], assumptions: [],
+    calculationVersion: "termination-estimate-v4", confidence: "LOW", warnings: [], assumptions: [],
     disclaimer: "Estimación informativa basada en los datos disponibles y la normativa configurada en Salarivo. El monto real puede variar según convenio, régimen, conceptos salariales, circunstancias de la desvinculación y cambios normativos.",
     salaryBase: { amount: null, currentMonthlyRemuneration: null, vacationMonthlyRemuneration: null, selectedPeriod: null,
       source: "UNAVAILABLE", analyzedDocumentIds: [], analyzedSettlementIds: [], analyzedPeriods: [], missingPeriods: [], unusablePeriods: [],

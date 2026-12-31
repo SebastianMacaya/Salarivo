@@ -32,6 +32,8 @@
 .callout h3 { margin: 0; }
 .callout div { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
 .terminationReview ul { padding-left: 1.2rem; }
+.terminationReview.success { background: #e8f4ed; border-color: #a7d7b8; }
+.terminationReview button { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
 .terminationReview li + li { margin-top: .8rem; }
 .terminationReview .settlementOverview { margin-top: .6rem; }
 .terminationReview .settlementOverview div { display: block; margin: 0; }

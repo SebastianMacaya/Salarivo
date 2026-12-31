@@ -3,6 +3,7 @@ import test from "node:test";
 import { calculateTerminationEstimate, reviewTerminationSalary, resolveTerminationRule, TERMINATION_LEGAL_RULES,
   type CollectiveAgreementVersion, type TerminationEstimate, type TerminationInput, type TerminationSalarySettlement } from "../src/termination-calculator.ts";
 import { formatAmount, parseAmount } from "../src/salary-analytics.ts";
+import { normalizeTerminationEarnings } from "../src/termination-earnings.ts";
 
 function input(startDate = "2024-01-01", terminationDate = "2026-06-15"): TerminationInput {
   return { employment: { id: "synthetic-employment", employerName: "Empresa sintética", startDate,
@@ -347,7 +348,7 @@ test("explicit non-remunerative columns can form a base only when both component
   data.settlements = [mixed];
   const result = calculateTerminationEstimate(data);
   assert.equal(result.status, "AVAILABLE");
-  assert.equal(result.calculationVersion, "termination-estimate-v3");
+  assert.equal(result.calculationVersion, "termination-estimate-v4");
   assert.equal(result.salaryBase.amount, "1000.00");
   assert.equal(result.salaryBase.currentMonthlyRemuneration, "1000.00");
   assert.deepEqual(result.salaryBase.unusablePeriods, []);
@@ -366,6 +367,132 @@ test("explicit non-remunerative columns can form a base only when both component
     data.settlements = [invalid];
     assert.equal(calculateTerminationEstimate(data).status, "UNAVAILABLE");
     assert.ok(reviewTerminationSalary(invalid).length > 0);
+  }
+});
+
+type Receipt = Parameters<typeof normalizeTerminationEarnings>[0];
+
+function monthlyReceipt(): Receipt {
+  const row = (id: string, sourceDescription: string, amount: string, code = "UNKNOWN", isRecurring: boolean | null = null) =>
+    ({ lineItemId: id, sourceDescription, amount, code, isRecurring, sourceField: "settlement.remunerativeAmount", currencyCode: "ARS" });
+  return {
+    settlementType: "NORMAL", currencyCode: "ARS", totalsBalance: true, deductionsMatchTotal: true,
+    grossAmount: "1152.02", remunerativeAmount: "1142.02", nonRemunerativeAmount: "10.00",
+    earnings: [
+      row("minimum", "CCT Sueldo Mínimo Conformado", "1000.00", "BASIC_SALARY", true),
+      row("meal", "CCT Almuerzo", "90.00"),
+      row("hours", "CCT Incremento Horario", "40.00"),
+      row("holiday", "Día Feriado", "30.01"),
+      row("offset", "Desc. Feriado Pago", "-20.00"),
+      row("insurance-offset", "Desc. dia del seguro", "-48.00"),
+      row("insurance", "Día del Seguro", "50.01"),
+      { ...row("other", "Dato sintético reservado", "10.00"), sourceField: "settlement.nonRemunerativeAmount" },
+    ],
+  };
+}
+
+function monthlySettlement(source: Receipt, period = "2026-05") {
+  return settlement(period, source.grossAmount!, {
+    basicAmount: null, remunerativeAmount: source.remunerativeAmount, nonRemunerativeAmount: source.nonRemunerativeAmount,
+    settlementType: source.settlementType, earnings: normalizeTerminationEarnings(source),
+  });
+}
+
+test("both paired variables preserve their signed lines and the contractual basic remains unknown", () => {
+  const source = monthlyReceipt();
+  const original = structuredClone(source);
+  const monthly = monthlySettlement(source);
+  assert.deepEqual(source, original);
+  assert.deepEqual(reviewTerminationSalary(monthly), []);
+  assert.deepEqual(monthly.earnings!.map(item => [item.code, item.isRecurring]), [
+    ["MINIMUM_CONFORMED", true], ["ADDITIONAL", true], ["ADDITIONAL", true],
+    ["HOLIDAY_PAY", null], ["HOLIDAY_PAY", null], ["INSURANCE_DAY_PAY", null], ["INSURANCE_DAY_PAY", null], ["UNKNOWN", null],
+  ]);
+  const data = input(); delete data.overrides;
+  data.settlements = [monthly];
+  const result = calculateTerminationEstimate(data);
+  assert.equal(result.status, "AVAILABLE");
+  assert.equal(result.inputs.salaryInputs[0]!.basicAmount, null);
+  assert.equal(result.salaryBase.currentMonthlyRemuneration, "1142.02");
+  assert.equal(result.salaryBase.amount, "1130.00");
+  assert.deepEqual(result.salaryBase.trace.map(row => [row.lineItemId, row.amount]),
+    source.earnings.map(row => [row.lineItemId, row.amount]));
+  assert.ok(result.salaryBase.trace.slice(3, 7).every(row => row.treatment === "EXCLUDED" && row.explanation.includes("diferencia")));
+  assert.doesNotMatch(JSON.stringify(result.inputs), /sourceDescription|CCT Almuerzo|reservado/);
+  assert.equal(result.calculationVersion, "termination-estimate-v4");
+  assert.equal(result.legalRuleVersion!.version, "2026-03-06");
+});
+
+test("each class needs six distinct months and only the positive difference enters the variable average", () => {
+  const data = input(); delete data.overrides;
+  data.settlements = twelveMonths().slice(-6).map(({ payrollPeriod }, index) => {
+    const source = monthlyReceipt();
+    if (index === 0) {
+      source.earnings.splice(5, 2);
+      source.grossAmount = "1150.01";
+      source.remunerativeAmount = "1140.01";
+    }
+    return monthlySettlement(source, payrollPeriod);
+  });
+  const result = calculateTerminationEstimate(data);
+  assert.deepEqual(result.salaryBase.unusablePeriods, []);
+  assert.equal(result.salaryBase.variableAverage.selected, "10.01");
+  assert.equal(result.salaryBase.amount, "1140.01");
+  assert.equal(result.salaryBase.trace.filter(row => row.code === "HOLIDAY_PAY" && row.treatment === "AVERAGED").length, 12);
+  assert.equal(result.salaryBase.trace.filter(row => row.code === "INSURANCE_DAY_PAY" && row.treatment === "EXCLUDED").length, 10);
+});
+
+test("normalization requires an exact label, positive amount, unambiguous source and ordinary settlement", () => {
+  const source = monthlyReceipt();
+  for (const patch of [
+    { sourceDescription: "Almuerzo" }, { sourceDescription: "CCT Almuerzo 04/2026" },
+    { sourceDescription: "101 CCT Almuerzo 30,00" }, { sourceDescription: "Ajuste CCT Almuerzo" },
+    { isRecurring: false }, { amount: "-90.00" }, { amount: "0.00" },
+    { sourceField: null }, { sourceField: "settlement.nonRemunerativeAmount" }, { currencyCode: "USD" },
+  ]) {
+    const candidate = structuredClone(source);
+    Object.assign(candidate.earnings[1]!, patch);
+    assert.equal(normalizeTerminationEarnings(candidate)[1]!.code, "UNKNOWN");
+  }
+  for (const settlementType of ["SAC", "BONO", "AJUSTE", "COMISION", "HORAS_EXTRA"]) {
+    const entries = normalizeTerminationEarnings({ ...source, settlementType });
+    assert.deepEqual(entries.map(item => item.code), source.earnings.map(item => item.code));
+  }
+  source.earnings[0]!.sourceDescription = "Sueldo básico";
+  source.earnings[1]!.code = "BONUS";
+  assert.equal(normalizeTerminationEarnings(source)[0]!.code, "BASIC_SALARY");
+  assert.equal(normalizeTerminationEarnings(source)[1]!.code, "BONUS");
+});
+
+test("a missing or ambiguous pair, wrong source, sign or inconsistent totals keep the adjustment under review", () => {
+  const changes: Array<(source: Receipt) => void> = [
+    s => { s.earnings[3]!.sourceDescription = "Día Feriado anterior"; },
+    s => { s.earnings[4]!.sourceDescription = "Desc. Feriado Pago 03/2026"; },
+    s => { s.earnings[3]!.sourceDescription = "Día del Seguro"; },
+    s => { s.earnings[4]!.lineItemId = "holiday"; },
+    s => { s.earnings[4]!.sourceField = "settlement.nonRemunerativeAmount"; },
+    s => { s.earnings[3]!.sourceField = null; },
+    s => { s.earnings.push({ ...s.earnings[4]!, lineItemId: "second", amount: "-1.00" }); s.earnings[3]!.amount = "31.01"; },
+    s => { s.earnings.push({ ...s.earnings[3]!, lineItemId: "second", amount: "1.00" }); s.earnings[3]!.amount = "29.01"; },
+    s => { s.earnings[3]!.amount = "-20.00"; s.earnings[4]!.amount = "30.01"; },
+    s => { s.earnings[3]!.amount = "20.00"; s.earnings[1]!.amount = "100.01"; },
+    s => { s.earnings[3]!.amount = "19.99"; s.earnings[1]!.amount = "100.02"; },
+    s => { s.grossAmount = "1152.03"; },
+    s => { s.nonRemunerativeAmount = null; },
+    s => { s.remunerativeAmount = "1142.01"; s.nonRemunerativeAmount = "10.01"; },
+    s => { s.deductionsMatchTotal = false; },
+    s => { s.totalsBalance = false; },
+  ];
+  for (const change of changes) {
+    const source = monthlyReceipt();
+    change(source);
+    const monthly = monthlySettlement(source);
+    assert.equal(monthly.earnings![3]!.code, "UNKNOWN");
+    assert.equal(monthly.earnings![4]!.code, "UNKNOWN");
+    assert.ok(reviewTerminationSalary(monthly).some(issue => issue.code === "NEGATIVE_EARNING"));
+    const data = input(); delete data.overrides;
+    data.settlements = [monthly];
+    assert.equal(calculateTerminationEstimate(data).status, "UNAVAILABLE");
   }
 });
 
