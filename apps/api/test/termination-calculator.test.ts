@@ -464,6 +464,25 @@ test("normalization requires an exact label, positive amount, unambiguous source
   assert.equal(normalizeTerminationEarnings(source)[1]!.code, "BONUS");
 });
 
+test("legacy codes and units identify the same labels only for matching days in the same layout", () => {
+  const source = monthlyReceipt();
+  const plain = monthlySettlement(source).earnings;
+  source.earnings.forEach((row, index) => {
+    const units = ["30", "20", "0", "2", "2", "1", "1", "30"][index];
+    row.sourceDescription = `7000${index} ${row.sourceDescription} ${units},00`;
+  });
+  assert.deepEqual(monthlySettlement(source).earnings, plain);
+  for (const offset of ["70004 Desc. Feriado Pago 1,00", "Desc. Feriado Pago", "70004 Desc. Feriado Pago 2,25",
+    "70004 Desc. Feriado Pago 02/2026", "Desc. Feriado Pago 2,00"]) {
+    source.earnings[4]!.sourceDescription = offset;
+    const issues = reviewTerminationSalary(monthlySettlement(source));
+    assert.ok(issues.some(issue => issue.code === "NEGATIVE_EARNING" && issue.lineItemIds.includes("offset")));
+  }
+  source.earnings[3]!.sourceDescription = "70003 Día Feriado 0,00";
+  source.earnings[4]!.sourceDescription = "70004 Desc. Feriado Pago 0,00";
+  assert.equal(monthlySettlement(source).earnings![4]!.code, "UNKNOWN");
+});
+
 test("a missing or ambiguous pair, wrong source, sign or inconsistent totals keep the adjustment under review", () => {
   const changes: Array<(source: Receipt) => void> = [
     s => { s.earnings[3]!.sourceDescription = "Día Feriado anterior"; },

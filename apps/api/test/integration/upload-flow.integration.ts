@@ -2612,6 +2612,40 @@ test("upload privado crea un único documento y un único intent durable", async
     assert.equal(field.source, "MANUAL_OPTIONAL", "diagnosis does not create new review-completion requirements");
   }
   assert.deepEqual(reviewData.terminationReview.flatMap((issue: { lineItemIds: string[] }) => issue.lineItemIds), []);
+  const { findReprocessingCandidates, countReprocessingCandidates } = await import("../../src/reprocessing.ts");
+  // Some parser 3 runs had balanced totals and deductions but no earnings or recoverable issue.
+  const legacyClient = await pool.connect();
+  try {
+    await legacyClient.query("BEGIN");
+    const checkLegacyCandidates = async (expected: number, reason: string) => {
+      assert.equal((await findReprocessingCandidates(legacyClient, userId, { documentId })).length, expected, reason);
+      assert.equal(await countReprocessingCandidates(legacyClient, userId, [documentId]), expected, reason);
+    };
+    await checkLegacyCandidates(0, "missing gross and net");
+    await legacyClient.query("UPDATE payroll_settlements SET gross_amount = 1000, net_amount = 820 WHERE id = $1", [settlementId]);
+    await checkLegacyCandidates(1, "only deductions, both totals reconcile");
+    assert.equal((await findReprocessingCandidates(legacyClient, userIdB, { documentId })).length, 0);
+    await legacyClient.query("SAVEPOINT balanced");
+    for (const [reason, sql, id] of [
+      ["net off by one cent", "UPDATE payroll_settlements SET net_amount = 820.01 WHERE id = $1", settlementId],
+      ["deduction sum off by one cent", "UPDATE payroll_line_items SET amount = 19.99 WHERE settlement_id = $1 AND item_ordinal = 3", settlementId],
+      ["different currency", "UPDATE payroll_line_items SET currency_code = 'USD' WHERE settlement_id = $1", settlementId],
+      ["earnings present", "UPDATE payroll_line_items SET item_type = 'EARNING' WHERE settlement_id = $1 AND item_ordinal = 1", settlementId],
+      ["extraordinary payment", "UPDATE payroll_settlements SET settlement_type = 'SAC' WHERE id = $1", settlementId],
+      ["remunerative amount present", "UPDATE payroll_settlements SET remunerative_amount = 1000 WHERE id = $1", settlementId],
+      ["newer parser", "UPDATE extraction_runs SET parser_version = '10' WHERE id = $1", runId],
+      ["unrecognized parser", "UPDATE extraction_runs SET parser_version = '3.1' WHERE id = $1", runId],
+    ] as const) {
+      await legacyClient.query(sql, [id]);
+      await checkLegacyCandidates(0, reason);
+      await legacyClient.query("ROLLBACK TO SAVEPOINT balanced");
+    }
+    await legacyClient.query("UPDATE extraction_runs SET pipeline_fingerprint = $2 WHERE id = $1", [runId, currentPipelineFingerprint]);
+    await checkLegacyCandidates(0, "already on the current pipeline");
+  } finally {
+    await legacyClient.query("ROLLBACK");
+    legacyClient.release();
+  }
   const unclassifiedEarningId = crypto.randomUUID();
   await pool.query(
     `INSERT INTO payroll_line_items (
@@ -2624,7 +2658,6 @@ test("upload privado crea un único documento y un único intent durable", async
     remoteAddress: featureRemoteAddress, method: "GET", url: `/api/v1/documents/${documentId}`, headers: { cookie: cookieA },
   })).json().data.terminationReview as Array<{ lineItemIds: string[] }>;
   assert.deepEqual([...new Set(unclassifiedReview.flatMap((issue) => issue.lineItemIds))], [unclassifiedEarningId]);
-  const { findReprocessingCandidates, countReprocessingCandidates } = await import("../../src/reprocessing.ts");
   await pool.query("UPDATE extraction_runs SET parser_version = '8' WHERE id = $1", [runId]);
   await pool.query(
     `UPDATE payroll_settlements SET gross_amount = 1200.00, remunerative_amount = 1000.00,

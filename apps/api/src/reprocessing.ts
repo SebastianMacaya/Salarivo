@@ -77,7 +77,7 @@ function layoutObservationSql(runAlias: string, issueAlias: string): string {
 function earningsRecoverySql(runAlias: string): string {
   return `(CASE WHEN ${runAlias}.parser_version ~ '^[0-9]{1,8}$'
     THEN ${runAlias}.parser_version::integer < 10 ELSE false END
-    AND EXISTS (
+    AND (EXISTS (
       SELECT 1 FROM payroll_settlements earning_settlement
       JOIN payroll_line_items earning_item
         ON earning_item.settlement_id = earning_settlement.id
@@ -98,7 +98,18 @@ function earningsRecoverySql(runAlias: string): string {
           ), 0) <> earning_settlement.non_remunerative_amount)
         OR bool_or((earning_item.normalized_concept_code IS NULL OR earning_item.normalized_concept_code = 'UNKNOWN')
           AND earning_item.source_field IS DISTINCT FROM 'settlement.nonRemunerativeAmount')
-    ))`;
+    ) OR EXISTS (
+      SELECT 1 FROM payroll_settlements legacy
+      JOIN payroll_line_items item ON item.user_id = legacy.user_id AND item.settlement_id = legacy.id
+      WHERE legacy.user_id = ${runAlias}.user_id AND legacy.document_id = ${runAlias}.document_id
+        AND legacy.extraction_run_id = ${runAlias}.id
+        AND legacy.settlement_type = 'NORMAL' AND legacy.currency_code = 'ARS'
+        AND legacy.remunerative_amount IS NULL AND legacy.gross_amount > 0
+        AND legacy.gross_amount - legacy.deductions_amount = legacy.net_amount
+      GROUP BY legacy.id
+      HAVING bool_and(item.item_type = 'DEDUCTION' AND item.currency_code = legacy.currency_code)
+        AND sum(item.amount) = legacy.deductions_amount
+    )))`;
 }
 
 export function reprocessingCandidateExistsSql(

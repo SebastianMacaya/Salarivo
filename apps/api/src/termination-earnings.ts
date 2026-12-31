@@ -30,11 +30,16 @@ export function normalizeTerminationEarnings(source: SourceSettlement) {
   if (source.settlementType !== "NORMAL" || source.currencyCode !== "ARS"
     || source.earnings.some(item => item.currencyCode !== source.currencyCode)) return earnings;
 
-  // Match the entire label. In particular, a period, quantity or adjustment suffix is not interchangeable.
+  // Some older runs retained both the five-digit item code and the units column.
+  // Strip only that complete layout. Never interpret a trailing date or amount alone as units.
   const labels = new Map<string, number[]>();
+  const units = new Map<string, string>();
   for (const [index, item] of source.earnings.entries()) {
-    const label = item.sourceDescription.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    const description = item.sourceDescription.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
       .toLowerCase().trim().replace(/\s+/g, " ");
+    const legacy = /^\d{5} ([a-z. ]{3,50}) ([0-9]|[12][0-9]|3[01]),00$/.exec(description);
+    const label = legacy?.[1] ?? description;
+    if (legacy) units.set(label, legacy[2]!);
     const rows = labels.get(label) ?? [];
     rows.push(index);
     labels.set(label, rows);
@@ -59,6 +64,7 @@ export function normalizeTerminationEarnings(source: SourceSettlement) {
   for (const [code, paymentLabel, offsetLabel] of pairs) {
     const payment = unique(paymentLabel);
     const offset = unique(offsetLabel);
+    if (units.get(paymentLabel) !== units.get(offsetLabel) || units.get(paymentLabel) === "0") continue;
     if (!payment || !offset || payment.isRecurring !== null || offset.isRecurring !== null
       || parseAmount(payment.amount, "amount")! <= 0n || parseAmount(offset.amount, "amount")! >= 0n) continue;
     payment.code = offset.code = code;
